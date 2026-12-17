@@ -86,6 +86,8 @@ Weather is **live** (Open-Meteo).
 |---|---|
 | [Strands Agents](https://github.com/strands-agents/sdk-python) | Apache-2.0 |
 | [boto3](https://github.com/boto/boto3) | Apache-2.0 |
+| [Leaflet](https://leafletjs.com/) | BSD-2-Clause |
+| [React Leaflet](https://react-leaflet.js.org/) | Hippocratic-2.1 |
 
 Weather data: [Open-Meteo](https://open-meteo.com/).
 
