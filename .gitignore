@@ -5,3 +5,6 @@ dist/
 .env*
 tools/mockdata/data/*.json
 .venv/
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/learning/ALLOW_ONCE
