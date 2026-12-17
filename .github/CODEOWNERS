@@ -1,0 +1,25 @@
+# Converge ownership. Replace the handles with your GitHub usernames.
+# A PR touching a path needs approval from its owner. Joint paths need both.
+*                                   @VIMAL_GH @RATHISH_GH
+
+/shared/contracts/                  @VIMAL_GH @RATHISH_GH
+/backend/layers/common/             @VIMAL_GH @RATHISH_GH
+/AGENTS.md                          @VIMAL_GH @RATHISH_GH
+
+/backend/template.yaml              @VIMAL_GH
+/backend/samconfig.toml             @VIMAL_GH
+/backend/infra/                     @VIMAL_GH
+/backend/src/api/                   @VIMAL_GH
+/backend/tests/api/                 @VIMAL_GH
+/frontend/                          @VIMAL_GH
+/.github/workflows/                 @VIMAL_GH
+/amplify.yml                        @VIMAL_GH
+/docs/video-script.md               @VIMAL_GH
+
+/backend/statemachines/             @RATHISH_GH
+/backend/src/core/                  @RATHISH_GH
+/backend/src/agents/                @RATHISH_GH
+/backend/tests/core/                @RATHISH_GH
+/backend/tests/agents/              @RATHISH_GH
+/tools/                             @RATHISH_GH
+/docs/writeup.md                    @RATHISH_GH

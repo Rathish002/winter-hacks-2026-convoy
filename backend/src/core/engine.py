@@ -1,0 +1,251 @@
+"""Converge core engine: pure Python, no AWS calls, so it can be unit-tested locally.
+
+Algorithms
+  A2  smallest_windows     - smallest range covering one option per person (heap sweep)
+  A3  candidate dates      - handled by the caller: run A2 per date in the shared window
+  A4  fairness             - per-person regret relative to their own budget / limits
+  B1  delay model          - mixture: cancellation probability + lognormal delay, fog-conditioned
+  B2  monte_carlo          - P(everyone arrives by target), expected wait of early arrivals
+  A5  negotiate            - counterfactual re-solve per relaxable constraint (constraint pricing)
+  B3  kalman_update        - 1-D predict/update on a journey's delay, variance grows with staleness
+  B4  alert_level          - tiered thresholds with hysteresis
+"""
+from __future__ import annotations
+
+import heapq
+import math
+import random
+from copy import deepcopy
+
+MIN = 60  # seconds
+
+# ----------------------------------------------------------------------------- A1 output shape
+# member = {
+#   "memberId": "rohan", "origin": "DEL", "budget": 6000,
+#   "hard": {"modes": ["train", "flight"], "noOvernight": False, "earliestDepart": "...", "latestArrive": "..."},
+#   "soft": {"weights": {"cost": 40, "time": 20, "comfort": 20, "wait": 20}},
+#   "relaxable": ["noOvernight", "budget+15%", "modes+bus"]
+# }
+
+# ----------------------------------------------------------------------------- filtering
+def feasible_options(member: dict, options: list[dict]) -> list[dict]:
+    hard = member.get("hard", {})
+    modes = set(hard.get("modes") or ["flight", "train", "bus"])
+    out = []
+    for o in options:
+        if o["origin"] != member["origin"] or o["mode"] not in modes:
+            continue
+        if o["price"] > member["budget"]:
+            continue
+        if hard.get("noOvernight") and o.get("overnight"):
+            continue
+        if hard.get("earliestDepart") and o["depart"] < hard["earliestDepart"]:
+            continue
+        if hard.get("latestArrive") and o["arrive"] > hard["latestArrive"]:
+            continue
+        out.append(o)
+    return out
+
+
+# ----------------------------------------------------------------------------- A2
+def smallest_windows(options_by_person: dict[str, list[dict]], k: int = 25) -> list[dict]:
+    """Sweep all options sorted by arrival; keep a min-heap with one pointer per person.
+    Every time the window [min, max] covers everyone, record it. O(N log P)."""
+    people = list(options_by_person)
+    lists = {p: sorted(options_by_person[p], key=lambda o: o["arrive"]) for p in people}
+    if any(not lists[p] for p in people):
+        return []
+    heap, cur_max = [], -math.inf
+    idx = {p: 0 for p in people}
+    for p in people:
+        a = lists[p][0]["arrive"]
+        heapq.heappush(heap, (a, p))
+        cur_max = max(cur_max, a)
+    windows = []
+    while True:
+        lo, p = heap[0]
+        windows.append({"start": lo, "end": cur_max, "span": cur_max - lo})
+        idx[p] += 1
+        if idx[p] >= len(lists[p]):
+            break
+        heapq.heapreplace(heap, (lists[p][idx[p]]["arrive"], p))
+        cur_max = max(cur_max, lists[p][idx[p]]["arrive"])
+    windows.sort(key=lambda w: w["span"])
+    # de-duplicate near-identical windows
+    seen, out = set(), []
+    for w in windows:
+        key = (w["start"] // (30 * MIN), w["end"] // (30 * MIN))
+        if key not in seen:
+            seen.add(key)
+            out.append(w)
+        if len(out) >= k:
+            break
+    return out
+
+
+def plan_for_window(window: dict, options_by_person: dict, members: dict) -> dict | None:
+    """Inside a window, pick each person's best option by their own soft weights."""
+    legs = {}
+    for p, opts in options_by_person.items():
+        inside = [o for o in opts if window["start"] <= o["arrive"] <= window["end"]]
+        if not inside:
+            return None
+        w = members[p].get("soft", {}).get("weights", {"cost": 50, "time": 30, "comfort": 20})
+        legs[p] = min(inside, key=lambda o: personal_cost(o, members[p], w))
+    return {"legs": legs, "window": window}
+
+
+def personal_cost(o: dict, m: dict, w: dict) -> float:
+    cost = o["price"] / max(m["budget"], 1)
+    time = o["duration"] / (24 * 3600)
+    comfort = {"flight": 0.1, "train": 0.4, "bus": 0.8}.get(o["mode"], 0.5) + (0.3 if o.get("overnight") else 0)
+    return w.get("cost", 0) * cost + w.get("time", 0) * time + w.get("comfort", 0) * comfort
+
+
+# ----------------------------------------------------------------------------- B1 / B2
+def sample_delay(o: dict, rng: random.Random) -> float:
+    """Seconds of delay. o["risk"] = {"pCancel", "mu", "sigma"} (lognormal on minutes)."""
+    r = o.get("risk") or {"pCancel": 0.01, "mu": 2.0, "sigma": 0.8}
+    if rng.random() < r["pCancel"]:
+        return math.inf
+    return rng.lognormvariate(r["mu"], r["sigma"]) * MIN
+
+
+def monte_carlo(plan: dict, target: int, n: int = 2000, seed: int = 7) -> dict:
+    rng = random.Random(seed)
+    on_time = waits = cancels = 0
+    for _ in range(n):
+        arrivals = []
+        for o in plan["legs"].values():
+            d = sample_delay(o, rng)
+            arrivals.append(o["arrive"] + d)
+        if any(math.isinf(a) for a in arrivals):
+            cancels += 1
+            continue
+        last = max(arrivals)
+        on_time += last <= target
+        waits += sum(last - a for a in arrivals) / len(arrivals)
+    ok = n - cancels
+    return {
+        "pAllByTarget": on_time / n,
+        "pAnyCancelled": cancels / n,
+        "expectedWaitMin": (waits / ok / MIN) if ok else None,
+    }
+
+
+# ----------------------------------------------------------------------------- A4
+def fairness(plan: dict, members: dict) -> dict:
+    regrets = {}
+    for p, o in plan["legs"].items():
+        m = members[p]
+        regrets[p] = round(0.6 * o["price"] / m["budget"] + 0.4 * min(o["duration"] / (30 * 3600), 1), 3)
+    return {"regret": regrets, "maxRegret": max(regrets.values()), "worstOff": max(regrets, key=regrets.get)}
+
+
+# ----------------------------------------------------------------------------- full solve
+def solve(members: dict, options: list[dict], target_slack_min: int = 120, mc_runs: int = 2000) -> dict:
+    by_person = {p: feasible_options(m, options) for p, m in members.items()}
+    blocked = [p for p, opts in by_person.items() if not opts]
+    if blocked:
+        return {"feasible": False, "blocked": blocked, "plans": []}
+    candidates = []
+    for w in smallest_windows(by_person):
+        plan = plan_for_window(w, by_person, members)
+        if not plan:
+            continue
+        target = w["end"] + target_slack_min * MIN
+        plan["target"] = target
+        plan["risk"] = monte_carlo(plan, target, n=mc_runs)
+        plan["fair"] = fairness(plan, members)
+        plan["totalCost"] = sum(o["price"] for o in plan["legs"].values())
+        candidates.append(plan)
+    if not candidates:
+        return {"feasible": False, "blocked": [], "plans": []}
+    pick = {
+        "tightest": min(candidates, key=lambda c: c["window"]["span"]),
+        "cheapest": min(candidates, key=lambda c: c["totalCost"]),
+        "safest": max(candidates, key=lambda c: c["risk"]["pAllByTarget"]),
+        "fairest": min(candidates, key=lambda c: c["fair"]["maxRegret"]),
+    }
+    return {"feasible": True, "blocked": [], "plans": [{"label": k, **v} for k, v in pick.items()]}
+
+
+def plan_score(plan: dict) -> float:
+    """Lower is better. Used by the negotiator to compare counterfactuals."""
+    return (plan["window"]["span"] / 3600) * 2 + plan["totalCost"] / 2000 + (1 - plan["risk"]["pAllByTarget"]) * 10 + plan["fair"]["maxRegret"] * 5
+
+
+# ----------------------------------------------------------------------------- A5
+RELAXATIONS = {
+    "noOvernight": lambda m: m["hard"].__setitem__("noOvernight", False),
+    "budget+15%": lambda m: m.__setitem__("budget", round(m["budget"] * 1.15)),
+    "modes+flight": lambda m: m["hard"].setdefault("modes", []).append("flight"),
+    "modes+bus": lambda m: m["hard"].setdefault("modes", []).append("bus"),
+    "modes+train": lambda m: m["hard"].setdefault("modes", []).append("train"),
+}
+
+
+def negotiate(members: dict, options: list[dict], mc_runs: int = 400) -> dict:
+    """Constraint pricing: relax one constraint for one person at a time, re-solve,
+    and rank concessions by how much they improve the group plan."""
+    base = solve(members, options, mc_runs=mc_runs)
+    base_score = min((plan_score(p) for p in base["plans"]), default=math.inf)
+    offers = []
+    for p, m in members.items():
+        for r in m.get("relaxable", []):
+            if r not in RELAXATIONS:
+                continue
+            trial = deepcopy(members)
+            RELAXATIONS[r](trial[p])
+            res = solve(trial, options, mc_runs=mc_runs)
+            if not res["plans"]:
+                continue
+            best = min(res["plans"], key=plan_score)
+            gain = base_score - plan_score(best)
+            if gain > 0:
+                extra = best["legs"][p]["price"] - (base["plans"][0]["legs"][p]["price"] if base["plans"] else 0)
+                others = max(len(members) - 1, 1)
+                offers.append({
+                    "member": p, "concession": r, "gain": round(gain, 2) if math.isfinite(gain) else "unlocks a plan",
+                    "compensationPerOther": max(round(extra / others), 0) if base["plans"] else None,
+                    "plan": best,
+                })
+    offers.sort(key=lambda o: (-(o["gain"] if isinstance(o["gain"], float) else 1e9)))
+    return {"baseFeasible": base["feasible"], "offers": offers[:5]}
+
+
+# ----------------------------------------------------------------------------- B3
+def kalman_update(state: dict, now: int, measurement: dict | None, fog_level: float) -> dict:
+    """state = {"delayMean": s, "delayVar": s^2, "t": epoch}. Predict: variance grows with
+    elapsed time (faster in fog). Update: blend in a measurement with source-specific noise."""
+    dt_min = max((now - state["t"]) / MIN, 0)
+    # process noise: std grows ~5 min per sqrt(hour) in clear weather, ~35 min in dense fog
+    q_per_min = ((5 + 33 * fog_level) * MIN) ** 2 / 60
+    drift = 0.15 * fog_level * MIN              # fog tends to add delay over time (s per min)
+    mean = state["delayMean"] + drift * dt_min
+    var = state["delayVar"] + q_per_min * dt_min
+    if measurement:
+        r = {"gps": (5 * MIN) ** 2, "checkin": (15 * MIN) ** 2, "official": (10 * MIN) ** 2}[measurement["source"]]
+        k = var / (var + r)
+        mean = mean + k * (measurement["delay"] - mean)
+        var = (1 - k) * var
+    return {"delayMean": mean, "delayVar": var, "t": now, "stalenessMin": 0 if measurement else state.get("stalenessMin", 0) + dt_min}
+
+
+# ----------------------------------------------------------------------------- B4
+LEVELS = ["WATCH", "HEADS_UP", "ACT"]
+UP = {"HEADS_UP": 0.30, "ACT": 0.60}
+DOWN = {"HEADS_UP": 0.20, "ACT": 0.45}     # hysteresis: must fall clearly below to de-escalate
+
+
+def alert_level(p_miss: float, minutes_until_fallback_closes: float | None, previous: str = "WATCH") -> str:
+    urgent = minutes_until_fallback_closes is not None and minutes_until_fallback_closes < 90 and p_miss > 0.4
+    if p_miss >= UP["ACT"] or urgent:
+        return "ACT"
+    if previous == "ACT" and p_miss >= DOWN["ACT"]:
+        return "ACT"
+    if p_miss >= UP["HEADS_UP"]:
+        return "HEADS_UP"
+    if previous in ("HEADS_UP", "ACT") and p_miss >= DOWN["HEADS_UP"]:
+        return "HEADS_UP"
+    return "WATCH"

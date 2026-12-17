@@ -1,0 +1,150 @@
+{
+ "status": "TRAVELLING",
+ "meetupTargetEpoch": 1798003800,
+ "alert": {
+  "level": "WATCH",
+  "sentAt": 0
+ },
+ "journeys": [
+  {
+   "memberId": "arjun",
+   "name": "Arjun",
+   "origin": "MAA",
+   "mode": "flight",
+   "optionId": "MAA-flight-22-1",
+   "depart": 1797930360,
+   "scheduledArrive": 1797936120,
+   "arrivalPoint": "GOI/GOX airport",
+   "status": "BOOKED",
+   "estimate": {
+    "delayMin": 12,
+    "sdMin": 8,
+    "stalenessMin": 4,
+    "cancelled": false
+   },
+   "pMiss": 0.03,
+   "etaEpoch": 1797936840,
+   "lastSignal": {
+    "type": "gps",
+    "ts": 1797914280
+   }
+  },
+  {
+   "memberId": "rohan",
+   "name": "Rohan",
+   "origin": "DEL",
+   "mode": "train",
+   "optionId": "DEL-train-21-4",
+   "depart": 1797868080,
+   "scheduledArrive": 1797968160,
+   "arrivalPoint": "Madgaon station",
+   "status": "TRAVELLING",
+   "estimate": {
+    "delayMin": 12,
+    "sdMin": 8,
+    "stalenessMin": 4,
+    "cancelled": false
+   },
+   "pMiss": 0.03,
+   "etaEpoch": 1797968880,
+   "lastSignal": {
+    "type": "gps",
+    "ts": 1797914280
+   }
+  },
+  {
+   "memberId": "meera",
+   "name": "Meera",
+   "origin": "BOM",
+   "mode": "bus",
+   "optionId": "BOM-bus-22-4",
+   "depart": 1797953400,
+   "scheduledArrive": 1797996600,
+   "arrivalPoint": "Panaji bus stand",
+   "status": "BOOKED",
+   "estimate": {
+    "delayMin": 12,
+    "sdMin": 8,
+    "stalenessMin": 4,
+    "cancelled": false
+   },
+   "pMiss": 0.03,
+   "etaEpoch": 1797997320,
+   "lastSignal": {
+    "type": "gps",
+    "ts": 1797914280
+   }
+  },
+  {
+   "memberId": "kiran",
+   "name": "Kiran",
+   "origin": "BLR",
+   "mode": "flight",
+   "optionId": "BLR-flight-22-1",
+   "depart": 1797946200,
+   "scheduledArrive": 1797950520,
+   "arrivalPoint": "GOI/GOX airport",
+   "status": "BOOKED",
+   "estimate": {
+    "delayMin": 12,
+    "sdMin": 8,
+    "stalenessMin": 4,
+    "cancelled": false
+   },
+   "pMiss": 0.03,
+   "etaEpoch": 1797951240,
+   "lastSignal": {
+    "type": "gps",
+    "ts": 1797914280
+   }
+  },
+  {
+   "memberId": "sana",
+   "name": "Sana",
+   "origin": "HYD",
+   "mode": "bus",
+   "optionId": "HYD-bus-22-3",
+   "depart": 1797948000,
+   "scheduledArrive": 1797994800,
+   "arrivalPoint": "Panaji bus stand",
+   "status": "BOOKED",
+   "estimate": {
+    "delayMin": 12,
+    "sdMin": 8,
+    "stalenessMin": 4,
+    "cancelled": false
+   },
+   "pMiss": 0.03,
+   "etaEpoch": 1797995520,
+   "lastSignal": {
+    "type": "gps",
+    "ts": 1797914280
+   }
+  },
+  {
+   "memberId": "dev",
+   "name": "Dev",
+   "origin": "CCU",
+   "mode": "flight",
+   "optionId": "CCU-flight-22-1",
+   "depart": 1797932160,
+   "scheduledArrive": 1797942240,
+   "arrivalPoint": "GOI/GOX airport",
+   "status": "BOOKED",
+   "estimate": {
+    "delayMin": 12,
+    "sdMin": 8,
+    "stalenessMin": 4,
+    "cancelled": false
+   },
+   "pMiss": 0.03,
+   "etaEpoch": 1797942960,
+   "lastSignal": {
+    "type": "gps",
+    "ts": 1797914280
+   }
+  }
+ ],
+ "pendingProposal": null,
+ "updatedAt": 1797914520
+}

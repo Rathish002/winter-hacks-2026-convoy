@@ -1,0 +1,10 @@
+{
+  "description": "Demo replay: Rohan's Delhi train runs into dense fog. Used by tools/simulator (CLI) and the frontend demo panel (?demo=1).",
+  "member": "rohan",
+  "steps": [
+    { "label": "Train leaves Delhi 40 min late", "signal": { "type": "gps", "delaySec": 2400 }, "expectLevel": "WATCH" },
+    { "label": "Fog: pings stop, Rohan taps 'crawling'", "signal": { "type": "checkin", "status": "crawling" }, "expectLevel": "WATCH" },
+    { "label": "Train reports 3 h 10 min late near Kota", "signal": { "type": "gps", "delaySec": 11400 }, "expectLevel": "HEADS_UP" },
+    { "label": "Official status: running 4 h 50 min late", "signal": { "type": "official", "delaySec": 17400 }, "expectLevel": "ACT" }
+  ]
+}

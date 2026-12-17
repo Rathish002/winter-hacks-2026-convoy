@@ -1,0 +1,207 @@
+{
+ "group": {
+  "groupId": "a1b2c3d4",
+  "name": "NYE in Goa",
+  "destination": "GOA",
+  "event": "New Year party",
+  "arriveFromEpoch": 1797877800,
+  "arriveToEpoch": 1798137000,
+  "meetupTargetEpoch": 1798036200,
+  "quorum": 6,
+  "deadlineEpoch": null,
+  "status": "PLANS_READY",
+  "organiserName": "Arjun",
+  "currentPlanSet": "a1b2c3d4-1766300600",
+  "lockedChoice": null,
+  "createdAt": 1766290000
+ },
+ "members": [
+  {
+   "memberId": "arjun",
+   "name": "Arjun",
+   "origin": "MAA",
+   "status": "SUBMITTED",
+   "version": 1766300000
+  },
+  {
+   "memberId": "rohan",
+   "name": "Rohan",
+   "origin": "DEL",
+   "status": "SUBMITTED",
+   "version": 1766300100
+  },
+  {
+   "memberId": "meera",
+   "name": "Meera",
+   "origin": "BOM",
+   "status": "SUBMITTED",
+   "version": 1766300200
+  },
+  {
+   "memberId": "kiran",
+   "name": "Kiran",
+   "origin": "BLR",
+   "status": "SUBMITTED",
+   "version": 1766300300
+  },
+  {
+   "memberId": "sana",
+   "name": "Sana",
+   "origin": "HYD",
+   "status": "SUBMITTED",
+   "version": 1766300400
+  },
+  {
+   "memberId": "dev",
+   "name": "Dev",
+   "origin": "CCU",
+   "status": "SUBMITTED",
+   "version": 1766300500
+  }
+ ],
+ "membersFull": [
+  {
+   "memberId": "arjun",
+   "name": "Arjun",
+   "origin": "MAA",
+   "budget": 7000,
+   "hard": {
+    "modes": [
+     "flight",
+     "train"
+    ],
+    "noOvernight": false
+   },
+   "soft": {
+    "weights": {
+     "cost": 30,
+     "time": 40,
+     "comfort": 30
+    }
+   },
+   "relaxable": [],
+   "status": "SUBMITTED",
+   "version": 1766300000
+  },
+  {
+   "memberId": "rohan",
+   "name": "Rohan",
+   "origin": "DEL",
+   "budget": 3000,
+   "hard": {
+    "modes": [
+     "train"
+    ],
+    "noOvernight": false
+   },
+   "soft": {
+    "weights": {
+     "cost": 60,
+     "time": 20,
+     "comfort": 20
+    }
+   },
+   "relaxable": [
+    "modes+flight",
+    "budget+15%"
+   ],
+   "status": "SUBMITTED",
+   "version": 1766300100
+  },
+  {
+   "memberId": "meera",
+   "name": "Meera",
+   "origin": "BOM",
+   "budget": 2000,
+   "hard": {
+    "modes": [
+     "bus",
+     "train"
+    ],
+    "noOvernight": false
+   },
+   "soft": {
+    "weights": {
+     "cost": 70,
+     "time": 10,
+     "comfort": 20
+    }
+   },
+   "relaxable": [],
+   "status": "SUBMITTED",
+   "version": 1766300200
+  },
+  {
+   "memberId": "kiran",
+   "name": "Kiran",
+   "origin": "BLR",
+   "budget": 6000,
+   "hard": {
+    "modes": [
+     "flight",
+     "train"
+    ],
+    "noOvernight": false
+   },
+   "soft": {
+    "weights": {
+     "cost": 40,
+     "time": 30,
+     "comfort": 30
+    }
+   },
+   "relaxable": [],
+   "status": "SUBMITTED",
+   "version": 1766300300
+  },
+  {
+   "memberId": "sana",
+   "name": "Sana",
+   "origin": "HYD",
+   "budget": 1600,
+   "hard": {
+    "modes": [
+     "train",
+     "bus"
+    ],
+    "noOvernight": true
+   },
+   "soft": {
+    "weights": {
+     "cost": 80,
+     "time": 10,
+     "comfort": 10
+    }
+   },
+   "relaxable": [
+    "noOvernight",
+    "budget+15%"
+   ],
+   "status": "SUBMITTED",
+   "version": 1766300400
+  },
+  {
+   "memberId": "dev",
+   "name": "Dev",
+   "origin": "CCU",
+   "budget": 9000,
+   "hard": {
+    "modes": [
+     "flight",
+     "train"
+    ],
+    "noOvernight": false
+   },
+   "soft": {
+    "weights": {
+     "cost": 20,
+     "time": 40,
+     "comfort": 40
+    }
+   },
+   "relaxable": [],
+   "status": "SUBMITTED",
+   "version": 1766300500
+  }
+ ]
+}

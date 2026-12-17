@@ -1,0 +1,116 @@
+{
+  "Comment": "Converge PlanningWorkflow: options -> winter risk -> optimize -> (negotiate) -> mediate -> plans ready",
+  "StartAt": "MarkPlanning",
+  "States": {
+    "MarkPlanning": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${TableName}",
+        "Key": {
+          "PK": { "S.$": "States.Format('GROUP#{}', $.groupId)" },
+          "SK": { "S": "META" }
+        },
+        "UpdateExpression": "SET #s = :s, planningExecution = :e",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": {
+          ":s": { "S": "PLANNING" },
+          ":e": { "S.$": "$$.Execution.Id" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "GenerateOptions"
+    },
+    "GenerateOptions": {
+      "Type": "Task",
+      "Comment": "A2/A3 input: per-person feasible journeys after hard-constraint filtering. Large lists are stored in DynamoDB; only keys are passed on.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${OptionsFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
+      "Next": "WeatherRisk"
+    },
+    "WeatherRisk": {
+      "Type": "Task",
+      "Comment": "B1: delay distributions per option from visibility forecast + history. Falls back to historical baseline if the weather API is down.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${WeatherRiskFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 3, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
+      "Next": "Optimize"
+    },
+    "Optimize": {
+      "Type": "Task",
+      "Comment": "A2 sliding-window sync x A3 dates x B2 Monte Carlo x A4 fairness -> Pareto top 3 + Plan B (B6).",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${OptimizerFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
+      "Next": "IsFeasible"
+    },
+    "IsFeasible": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.feasible", "BooleanEquals": true, "Next": "Mediate" }],
+      "Default": "Negotiate"
+    },
+    "Negotiate": {
+      "Type": "Task",
+      "Comment": "A5: price each constraint by counterfactual re-solve, find the smallest concession set, size compensation.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${NegotiatorFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
+      "Next": "Mediate"
+    },
+    "Mediate": {
+      "Type": "Task",
+      "Comment": "Mediator agent (Strands + Bedrock) explains plans and concessions. If the LLM fails, a template explanation is used.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AgentFunctionArn}",
+        "Payload": { "mode": "mediate", "groupId.$": "$.groupId", "planSetId.$": "$.planSetId" }
+      },
+      "ResultSelector": { "explanation.$": "$.Payload.explanation", "usedFallback.$": "$.Payload.usedFallback" },
+      "ResultPath": "$.mediation",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 3, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.mediationError", "Next": "MarkPlansReady" }],
+      "Next": "MarkPlansReady"
+    },
+    "MarkPlansReady": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${TableName}",
+        "Key": {
+          "PK": { "S.$": "States.Format('GROUP#{}', $.groupId)" },
+          "SK": { "S": "META" }
+        },
+        "UpdateExpression": "SET #s = :s, currentPlanSet = :p",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": { ":s": { "S": "PLANS_READY" }, ":p": { "S.$": "$.planSetId" } }
+      },
+      "ResultPath": null,
+      "End": true
+    },
+    "MarkFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${TableName}",
+        "Key": {
+          "PK": { "S.$": "States.Format('GROUP#{}', $.groupId)" },
+          "SK": { "S": "META" }
+        },
+        "UpdateExpression": "SET #s = :s, lastError = :e",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": { ":s": { "S": "PLANNING_FAILED" }, ":e": { "S.$": "States.JsonToString($.error)" } }
+      },
+      "ResultPath": null,
+      "Next": "PlanningFailed"
+    },
+    "PlanningFailed": { "Type": "Fail", "Error": "PlanningFailed", "Cause": "See lastError on the group record." }
+  }
+}
