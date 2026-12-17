@@ -7,3 +7,4 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 |---|---|---|---|---|
 | 2026-12-17 | M0 | repo restructure, contracts, test harness | reviewed and committed | normal |
 | 2026-12-17 | V1 | SAM template updates, samconfig envs, budget.yaml, amplify.yml, CI workflow, README docs | reviewed, deploys and verifies stack | normal |
+| 2026-12-17 | V2 | REST API router & 6 modular handlers + pytest/moto API test suite | reviewed, tests and curl-verifies deployed API | normal |
