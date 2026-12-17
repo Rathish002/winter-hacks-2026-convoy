@@ -1,0 +1,81 @@
+import type { Mode, Plan } from "@contracts/types";
+import { formatInr, formatIstDateTime } from "../../utils/format";
+import { PlanTimeline } from "./PlanTimeline";
+
+interface PlanDetailProps {
+  plan: Plan;
+  memberNames: Map<string, string>;
+}
+
+const MODE_ICON: Record<Mode, string> = {
+  flight: "✈",
+  train: "🚆",
+  bus: "🚌",
+};
+
+function fogChip(fogExposure: number): { label: string; className: string } {
+  if (fogExposure >= 0.6) {
+    return { label: "High", className: "pill pill-red" };
+  }
+  if (fogExposure >= 0.3) {
+    return { label: "Medium", className: "pill pill-amber" };
+  }
+  return { label: "Low", className: "pill pill-green" };
+}
+
+export function PlanDetail({ plan, memberNames }: PlanDetailProps) {
+  const entries = Object.entries(plan.legs).sort((a, b) => a[1].arrive - b[1].arrive);
+
+  return (
+    <section className="card stack-md">
+      <div className="row-between">
+        <h2 style={{ textTransform: "capitalize" }}>{plan.label} plan breakdown</h2>
+        <span className="muted">Target: {formatIstDateTime(plan.target)} IST</span>
+      </div>
+
+      <PlanTimeline plan={plan} memberNames={memberNames} />
+
+      <div className="table-scroll">
+        <table className="plan-table">
+          <thead>
+            <tr>
+              <th>Member</th>
+              <th>Mode</th>
+              <th>Depart → Arrive (IST)</th>
+              <th>Price</th>
+              <th>Arrival point</th>
+              <th>Fog risk</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map(([memberId, leg]) => {
+              const name = memberNames.get(memberId) ?? memberId;
+              const fog = fogChip(leg.risk.fogExposure);
+              return (
+                <tr key={memberId}>
+                  <td>
+                    <strong>{name}</strong>{" "}
+                    <span className="muted">({leg.origin})</span>
+                  </td>
+                  <td>
+                    <span aria-label={leg.mode} title={leg.mode}>
+                      {MODE_ICON[leg.mode]} {leg.mode}
+                    </span>
+                  </td>
+                  <td>
+                    {formatIstDateTime(leg.depart)} → {formatIstDateTime(leg.arrive)}
+                  </td>
+                  <td>{formatInr(leg.price)}</td>
+                  <td>{leg.arrivalPoint}</td>
+                  <td>
+                    <span className={fog.className}>{fog.label}</span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
