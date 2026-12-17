@@ -345,10 +345,19 @@ export async function mockSendSignal(
         ts,
         ...(req.status ? { status: req.status } : {}),
       };
+      if (req.delaySec !== undefined && j.estimate) {
+        j.estimate.delayMin = Math.round(req.delaySec / 60);
+        j.estimate.stalenessMin = 0;
+        if (j.etaEpoch !== null) {
+          j.etaEpoch = j.scheduledArrive + req.delaySec;
+        }
+      }
       if (req.type === "arrived") {
         j.status = "ARRIVED";
+        j.pMiss = 0;
       } else if (req.type === "cancelled") {
         j.status = "CANCELLED";
+        j.pMiss = 1;
       }
     }
   }
@@ -382,7 +391,15 @@ export async function mockRespondProposal(
       j.scheduledArrive = pending.option.arrive;
       j.arrivalPoint = pending.option.arrivalPoint;
       j.status = "REPLANNED";
+      j.pMiss = 0.04;
+      j.etaEpoch = pending.option.arrive + 600;
+      if (j.estimate) {
+        j.estimate.delayMin = 10;
+        j.estimate.sdMin = 8;
+        j.estimate.stalenessMin = 0;
+      }
     }
+    state.liveAct.alert = { level: "WATCH", sentAt: Math.floor(Date.now() / 1000) };
   }
   state.liveAct.pendingProposal = null;
   return { recorded: true };

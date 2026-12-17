@@ -5,7 +5,7 @@ import { GroupHome } from "./pages/GroupHome";
 import { Landing } from "./pages/Landing";
 import { Plans } from "./pages/Plans";
 import { Preferences } from "./pages/Preferences";
-import { TripPlaceholder } from "./pages/TripPlaceholder";
+import { Trip } from "./pages/Trip";
 
 export function App() {
   return (
@@ -17,7 +17,7 @@ export function App() {
           <Route path="/g/:groupId" element={<GroupHome />} />
           <Route path="/g/:groupId/join" element={<Preferences />} />
           <Route path="/g/:groupId/plans" element={<Plans />} />
-          <Route path="/g/:groupId/trip" element={<TripPlaceholder />} />
+          <Route path="/g/:groupId/trip" element={<Trip />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Layout>
