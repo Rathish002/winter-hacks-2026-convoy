@@ -10,3 +10,4 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-17 | V2 | REST API router & 6 modular handlers + pytest/moto API test suite | reviewed, tests and curl-verifies deployed API | normal |
 | 2026-12-17 | V3 | Vite+React+TS foundation, winter CSS theme, API client+mocks, session, onboarding pages | reviewed, verifies mock flow in browser | normal |
 | 2026-12-17 | V4 | Plans page, animated checklist, AI summary, offers, PlanCards, SVG timeline, voting UI | reviewed, verifies mock infeasible->ready->lock flow | normal |
+| 2026-12-17 | V5 | Live trip monitor, sticky AlertBanner, react-leaflet TripMap, JourneyList, MyJourney, DemoPanel | reviewed, verifies watch->ACT->accept flow | normal |
