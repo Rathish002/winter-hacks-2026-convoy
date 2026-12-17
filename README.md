@@ -47,8 +47,33 @@ python tools/mockdata/make_mock_data.py > tools/mockdata/data/options.json && to
 cd frontend && npm ci && npm run dev        # VITE_USE_MOCKS=true serves shared/contracts/fixtures
 ```
 
-Prerequisites: Python 3.12, AWS CLI, AWS SAM CLI, and Bedrock model access for the model you choose.
+Prerequisites: Python 3.12, AWS CLI, AWS SAM CLI, and Bedrock model access (`amazon.nova-lite-v1:0` in `ap-south-1`, enabled in the Amazon Bedrock console).
 Email alerts only reach a subscriber after they click the SNS confirmation email once.
+
+### One-time AWS Budget setup
+
+Deploy the monthly USD 100 cost budget (alerts at 20%, 50%, 80% actual spend):
+
+```bash
+aws cloudformation deploy \
+  --template-file backend/infra/budget.yaml \
+  --stack-name converge-budget \
+  --parameter-overrides AlertEmail=<your-email> \
+  --region ap-south-1
+```
+
+### Frontend hosting (AWS Amplify Console)
+
+`amplify.yml` at the repo root configures a monorepo build with `appRoot: frontend`:
+
+1. In the **AWS Amplify Console**, choose **Create new app** → **GitHub** and connect this repository (`main` branch). Amplify will detect `amplify.yml` automatically.
+2. Under **App settings → Environment variables**, set:
+   - `VITE_API_URL` = the `ApiUrl` output from your deployed `converge-demo` (or `converge-vimal`) SAM stack
+   - `VITE_USE_MOCKS` = `false`
+3. Under **App settings → Rewrites and redirects**, add a SPA fallback rule:
+   - Source address: `</^[^.]+$|\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json)$)([^.]+$)/>`
+   - Target address: `/index.html`
+   - Type: `200 (Rewrite)`
 
 ## Data
 
