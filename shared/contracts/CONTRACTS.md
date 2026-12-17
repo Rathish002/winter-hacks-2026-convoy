@@ -1,0 +1,208 @@
+# Converge integration contracts (v1)
+
+This file is the single source of truth for every shape that crosses a module boundary.
+`types.ts` (frontend) and `backend/layers/common/converge_common/models.py` (backend) mirror it.
+**Changing anything here needs a `contracts/*` branch approved by both Vimal and Rathish.**
+
+Conventions
+- All times are **Unix epoch seconds (UTC)** in fields ending in `Epoch`, `ts`, `depart`, `arrive`, `sentAt`, `createdAt`.
+  Display in IST (`Asia/Kolkata`) in the UI only.
+- Money is **integer INR** (no paise). Durations are **seconds** unless the field name ends in `Min`.
+- IDs: `groupId` = 8 hex chars; `memberId` = lowercase slug of the name (`a-z0-9-`, max 30); `runId` = `<groupId>-<epoch>`.
+- JSON keys are camelCase. Enum values are UPPER_SNAKE except `mode`, `label`, `type` and city codes.
+
+---------------------------------------------------------------------------------------------------
+## 1. Enums and constants
+
+| Name | Values |
+|---|---|
+| `CityCode` | `DEL` Delhi, `CCU` Kolkata, `BOM` Mumbai, `BLR` Bengaluru, `HYD` Hyderabad, `MAA` Chennai (see `cities.json`) |
+| `Destination` | `GOA` (demo scope) |
+| `Mode` | `flight`, `train`, `bus` |
+| `Relaxation` | `noOvernight`, `budget+15%`, `modes+flight`, `modes+bus`, `modes+train` |
+| `GroupStatus` | `COLLECTING`, `PLANNING`, `PLANS_READY`, `STALE_PLANS`, `PLANNING_FAILED`, `LOCKED`, `TRAVELLING`, `ARRIVED` |
+| `MemberStatus` | `SUBMITTED`, `NEEDS_INFO` |
+| `PlanLabel` | `tightest`, `cheapest`, `safest`, `fairest` |
+| `JourneyStatus` | `PLANNED`, `BOOKED`, `TRAVELLING`, `REPLANNED`, `ARRIVED`, `CANCELLED` |
+| `SignalType` | `gps`, `checkin`, `official`, `arrived`, `cancelled` |
+| `CheckinStatus` | `moving`, `crawling`, `stuck` |
+| `AlertLevel` | `WATCH`, `HEADS_UP`, `ACT` |
+| `ProposalType` | `planB`, `shiftMeetup` |
+| `ProposalStatus` | `PENDING`, `ACCEPTED`, `REJECTED`, `EXPIRED` |
+| Limits | max 12 members per group; min 2 submitted members to plan; free text max 1500 chars |
+
+Group status transitions (only these):
+`COLLECTING → PLANNING → PLANS_READY | PLANNING_FAILED`; `PLANS_READY → STALE_PLANS` (member edits);
+`STALE_PLANS | PLANNING_FAILED → PLANNING`; `PLANS_READY → LOCKED` (consensus, conditional write);
+`LOCKED → TRAVELLING` (first gps/checkin/official signal); `TRAVELLING → ARRIVED` (all journeys arrived).
+
+---------------------------------------------------------------------------------------------------
+## 2. Domain objects
+
+### Option (one journey from a city to Goa) — produced by `tools/mockdata`, stored in S3 `data/options.json`
+```json
+{ "optionId": "DEL-train-22-3", "origin": "DEL", "destination": "GOA", "mode": "train",
+  "depart": 1766397840, "arrive": 1766493240, "departLocal": "2026-12-22T10:54:00+05:30",
+  "arriveLocal": "2026-12-23T13:24:00+05:30", "duration": 95400, "price": 2510, "overnight": true,
+  "arrivalPoint": "Madgaon station", "seatsLeft": 14,
+  "risk": { "mu": 5.02, "sigma": 0.9, "pCancel": 0.046, "fogExposure": 0.9 } }
+```
+`risk` = delay model: with probability `pCancel` the journey is cancelled, else delay minutes ~ LogNormal(`mu`, `sigma`).
+
+### Member
+```json
+{ "memberId": "rohan", "name": "Rohan", "email": "rohan@example.com", "origin": "DEL", "budget": 3000,
+  "hard": { "modes": ["train"], "noOvernight": false },
+  "soft": { "weights": { "cost": 60, "time": 20, "comfort": 20 } },
+  "relaxable": ["modes+flight", "budget+15%"], "status": "SUBMITTED", "version": 1766300000 }
+```
+`soft.weights` are integers summing to 100. `hard.earliestDepart` / `hard.latestArrive` (epoch) are optional.
+
+### Plan
+```json
+{ "label": "safest",
+  "legs": { "<memberId>": Option, "...": Option },
+  "window": { "start": 1766480000, "end": 1766490000, "span": 10000 },
+  "target": 1766497200,
+  "risk": { "pAllByTarget": 0.81, "pAnyCancelled": 0.06, "expectedWaitMin": 95.2 },
+  "fair": { "regret": { "<memberId>": 0.41 }, "maxRegret": 0.62, "worstOff": "sana" },
+  "totalCost": 21840 }
+```
+
+### Offer (negotiation)
+```json
+{ "member": "sana", "concession": "noOvernight", "gain": 3.4, "compensationPerOther": 0, "plan": Plan }
+```
+`gain` is a number, or the string `"unlocks a plan"` when the group had no plan before. `compensationPerOther` may be `null`.
+
+### PlanSet (DynamoDB `PLANSET#<runId>`, returned by `GET /plans`)
+```json
+{ "planSetId": "a1b2c3d4-1766300000", "feasible": true, "blocked": [], "plans": [Plan, ...],
+  "offers": [Offer, ...], "explanation": "Plain-language summary...", "explanationFallback": false,
+  "weatherConfidence": "live", "createdAt": 1766300100 }
+```
+
+### Journey (DynamoDB `JOURNEY#<memberId>`) — created by `prepare_travel`, updated by the monitor
+```json
+{ "memberId": "rohan", "optionId": "DEL-train-22-3", "bookedOptionId": null, "origin": "DEL", "mode": "train",
+  "depart": 1766397840, "scheduledArrive": 1766493240, "arrivalPoint": "Madgaon station",
+  "status": "PLANNED", "fogLevel": 0.9,
+  "estimator": { "delayMean": 0, "delayVar": 360000, "t": 1766397840, "stalenessMin": 0, "cancelled": false } }
+```
+`estimator.delayMean` seconds, `estimator.delayVar` seconds². `null` estimator = not started.
+
+### Signal (DynamoDB `SIGNAL#<memberId>#<ts>#<rand4>`, TTL 3 days)
+```json
+{ "type": "checkin", "ts": 1766420000, "source": "checkin", "status": "crawling", "delaySec": null, "lat": null, "lon": null }
+```
+`source` ∈ `gps | checkin | official` (derived from `type`; `arrived`/`cancelled` use `official`).
+
+### Assessment (DynamoDB `ASSESS#<epoch>`, TTL 7 days)
+```json
+{ "assessmentId": "1766421000", "worst": "rohan",
+  "perMember": { "rohan": { "pMiss": 0.64, "etaEpoch": 1766511240 } },
+  "estimates": { "rohan": { "delayMin": 300, "sdMin": 42, "stalenessMin": 35, "cancelled": false, "arrived": false } } }
+```
+
+### Proposal (DynamoDB `PROPOSAL#<epoch>`, TTL 7 days)
+```json
+{ "proposalId": "1766421005", "type": "planB", "member": "rohan", "option": Option, "newTargetEpoch": null,
+  "status": "PENDING", "confirmId": "9f8e7d6c5b4a", "message": { "subject": "...", "text": "..." }, "createdAt": 1766421005 }
+```
+
+### Alert state (DynamoDB `ALERT`)
+```json
+{ "level": "HEADS_UP", "sentAt": 1766421000 }
+```
+
+---------------------------------------------------------------------------------------------------
+## 3. DynamoDB single table
+
+`PK = GROUP#<groupId>`; attribute `ttl` (epoch) enables expiry.
+
+| SK | Object | Writer (owner) | Readers |
+|---|---|---|---|
+| `META` | Group (see §4 `GroupView` + `inviteToken`, `organiserEmail`, `apiBaseUrl`, `frontendUrl`, `currentPlanSet`, `lockedChoice`, `lastError`) | API (V2); status fields by Planning SM (R2) and prepare_travel / monitor (R3) | all |
+| `MEMBER#<memberId>` | Member | API (V2) | R2, R3 |
+| `RUN#<runId>#OPTIONS` | `{ "options": [Option] }` (TTL 14 d) | R2 | R2 |
+| `PLANSET#<runId>` | PlanSet | R2 (+ `explanation` by R4 agent) | API |
+| `VOTE#<planSetId>#<memberId>` | `{ memberId, choice, at }` | API (V2) | API |
+| `LOCKED_PLAN` | `{ plan: Plan, choice, backups: { memberId: Option & { needsConcession?: Relaxation } } }` | R3 `prepare_travel` | R3 |
+| `JOURNEY#<memberId>` | Journey | R3 (create/estimate/apply); API sets `status=ARRIVED`, `bookedOptionId` | API `/live` |
+| `SIGNAL#<memberId>#<ts>#<rand4>` | Signal | API (V2) | R3 |
+| `ASSESS#<epoch>` | Assessment | R3 | API `/live`, R4 |
+| `PROPOSAL#<epoch>` | Proposal | R3 | API `/live`, `/respond`, R4 |
+| `CONFIRM#<confirmId>` | `{ taskToken, proposalId }` (TTL 2 d) | R3 | API `/confirm`, `/respond` |
+| `ALERT` | Alert state | R3 | API `/live` |
+| `LOCK` | `{ owner, expiresAt }` | R3 | R3 |
+| `AGENT_USAGE` | `{ calls }` | R4 | R4 |
+
+---------------------------------------------------------------------------------------------------
+## 4. REST API (owner: Vimal, V2) — base URL = stack output `ApiUrl`
+
+All `/groups/{groupId}/**` routes require header `X-Invite-Token`. Errors: `{ "error": "message", "details"?: any }` with
+400 (validation), 403 (token), 404, 409 (wrong state), 410 (expired link). CORS `*`.
+
+| # | Method & path | Request body | 2xx response |
+|---|---|---|---|
+| 1 | `POST /groups` | `{ name, destination?="GOA", event?, arriveFrom (ISO), arriveTo (ISO), meetupTarget? (ISO), quorum?, deadline? (ISO), organiserEmail, organiserName, frontendUrl }` | 201 `{ groupId, inviteToken, inviteUrl }` |
+| 2 | `GET /groups/{groupId}` | – | 200 `{ group: GroupView, members: MemberSummary[] }` |
+| 3 | `POST /groups/{groupId}/members` | `{ name, email?, origin, budget, modes?, noOvernight?, weights?, relaxable?, freeText? }` | 200 `{ memberId, status, followUp: string|null, understood: { hard, soft, relaxable } }` |
+| 4 | `POST /groups/{groupId}/plan` | `{}` | 202 `{ runId }` · 400 `{ error, details: { waitingFor: memberId[] } }` · 409 if PLANNING |
+| 5 | `GET /groups/{groupId}/plans` | – | 200 `{ status: GroupStatus, planSet: PlanSet|null, lastError?: string }` |
+| 6 | `POST /groups/{groupId}/votes` | `{ memberId, choice }` where choice = PlanLabel \| `offer:<index>` \| `veto` | 200 `{ tally: {choice: n}, votes, of, locked, winner }` |
+| 7 | `PUT /groups/{groupId}/journeys/{memberId}` | `{ optionId, arriveEpoch? }` | 200 `{ ok: true }` |
+| 8 | `POST /groups/{groupId}/journeys/{memberId}/signals` | `{ type, ts?, status?, delaySec?, lat?, lon? }` | 202 `{ ok: true }` |
+| 9 | `GET /groups/{groupId}/live` | – | 200 `LiveView` |
+| 10 | `POST /groups/{groupId}/proposals/{proposalId}/respond` | `{ memberId, accept: boolean }` | 200 `{ recorded: true }` · 410 if already answered |
+| 11 | `GET /confirm?g=&c=&a=yes\|no` | – | 302 redirect to `{frontendUrl}/g/{g}/trip?confirmed=yes\|no` (or 410 HTML page) |
+
+`GroupView`
+```json
+{ "groupId": "a1b2c3d4", "name": "NYE Goa", "destination": "GOA", "event": "New Year party",
+  "arriveFromEpoch": 1766341800, "arriveToEpoch": 1766601000, "meetupTargetEpoch": 1766500000,
+  "quorum": 6, "deadlineEpoch": null, "status": "PLANS_READY", "organiserName": "Arjun",
+  "currentPlanSet": "a1b2c3d4-1766300000", "lockedChoice": null, "createdAt": 1766290000 }
+```
+`MemberSummary` = `{ memberId, name, origin, status, version }` (never emails).
+
+`LiveView`
+```json
+{ "status": "TRAVELLING", "meetupTargetEpoch": 1766500000,
+  "alert": { "level": "ACT", "sentAt": 1766421000 },
+  "journeys": [ { "memberId": "rohan", "name": "Rohan", "origin": "DEL", "mode": "train", "optionId": "DEL-train-22-3",
+                  "depart": 1766397840, "scheduledArrive": 1766493240, "arrivalPoint": "Madgaon station", "status": "TRAVELLING",
+                  "estimate": { "delayMin": 300, "sdMin": 42, "stalenessMin": 35, "cancelled": false },
+                  "pMiss": 0.64, "etaEpoch": 1766511240,
+                  "lastSignal": { "type": "checkin", "ts": 1766420000, "status": "crawling" } } ],
+  "pendingProposal": Proposal | null,
+  "updatedAt": 1766421000 }
+```
+`estimate.delayMin = round(estimator.delayMean/60)`, `sdMin = round(sqrt(estimator.delayVar)/60)`; `pMiss`/`etaEpoch` from the latest Assessment; `null` before monitoring starts.
+
+---------------------------------------------------------------------------------------------------
+## 5. Lambda-to-Lambda and Step Functions contracts
+
+| Caller → callee | Input | Output |
+|---|---|---|
+| API (V2) → `PlanningStateMachine` (R2) | `{ "groupId", "runId" }` | writes PLANSET, sets META `status`, `currentPlanSet` |
+| API (V2) → `AgentFunction` (R4), sync | `{ "mode": "capture", "groupId", "text", "form": <request body> }` | `{ hard, soft, relaxable, followUp, usedFallback }` |
+| Planning SM → `AgentFunction` | `{ "mode": "mediate", "groupId", "planSetId" }` | `{ explanation, usedFallback }` **and** writes `explanation`, `explanationFallback` into PLANSET |
+| Monitor SM → `AgentFunction` | `{ "mode": "compose_alert", "level", "groupId", "assessmentId", "proposalId"? }` | `{ subject, text }` |
+| API (V2) → `PrepareTravelFunction` (R3), sync, on lock | `{ "groupId", "choice" }` | `{ journeys: n, backups: n, meetupTargetEpoch }`; writes LOCKED_PLAN, JOURNEY#*, META.meetupTargetEpoch |
+| EventBridge Scheduler → `MonitorStateMachine` (R3) | `{ "groupId" }` | updates JOURNEY, ASSESS, ALERT, PROPOSAL, CONFIRM; may set META `ARRIVED` |
+| API (V2) → Step Functions task token | `SendTaskSuccess(output={"accepted":true})` / `SendTaskFailure(error="Rejected")` | monitor continues |
+
+Schedule (created by API on lock): name `converge-<groupId>`, group = env `SCHEDULE_GROUP`, `rate(15 minutes)`,
+end date = `arriveToEpoch + 1 day`, target = Monitor SM with input `{"groupId": "<groupId>"}`.
+
+SNS: one topic; every subscription has filter policy `{"groupId": ["<groupId>"]}`; every publish sets message attribute `groupId`.
+
+---------------------------------------------------------------------------------------------------
+## 6. Environment variables
+
+Backend (set in `backend/template.yaml` Globals unless noted): `TABLE_NAME`, `DATA_BUCKET`, `ALERTS_TOPIC_ARN`, `STAGE`;
+API only: `PLANNING_SM_ARN`, `MONITOR_SM_ARN`, `SCHEDULER_ROLE_ARN`, `SCHEDULE_GROUP`, `AGENT_FUNCTION_NAME`, `PREPARE_TRAVEL_FUNCTION_NAME`;
+Agent only: `MODEL_ID`, `MAX_AGENT_CALLS_PER_GROUP`; AlertPolicy only: `CONFIRM_TIMEOUT_SECONDS`.
+
+Frontend (`frontend/.env`): `VITE_API_URL`, `VITE_USE_MOCKS` (`true` = serve `shared/contracts/fixtures/*` instead of calling the API).

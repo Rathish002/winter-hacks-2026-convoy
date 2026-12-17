@@ -1,0 +1,635 @@
+{
+ "status": "PLANS_READY",
+ "planSet": {
+  "planSetId": "a1b2c3d4-1766301200",
+  "feasible": true,
+  "blocked": [],
+  "plans": [
+   {
+    "label": "tightest",
+    "legs": {
+     "arjun": {
+      "optionId": "MAA-flight-22-0",
+      "origin": "MAA",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797905880,
+      "arrive": 1797911640,
+      "departLocal": "2026-12-22T07:48:00+05:30",
+      "arriveLocal": "2026-12-22T09:24:00+05:30",
+      "duration": 5760,
+      "price": 5620,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 8,
+      "risk": {
+       "mu": 2.78,
+       "sigma": 0.8,
+       "pCancel": 0.019,
+       "fogExposure": 0.15
+      }
+     },
+     "rohan": {
+      "optionId": "DEL-train-21-3",
+      "origin": "DEL",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797830640,
+      "arrive": 1797926040,
+      "departLocal": "2026-12-21T10:54:00+05:30",
+      "arriveLocal": "2026-12-22T13:24:00+05:30",
+      "duration": 95400,
+      "price": 2530,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 8,
+      "risk": {
+       "mu": 5.02,
+       "sigma": 0.9,
+       "pCancel": 0.046,
+       "fogExposure": 0.9
+      }
+     },
+     "meera": {
+      "optionId": "BOM-train-21-3",
+      "origin": "BOM",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797874200,
+      "arrive": 1797913800,
+      "departLocal": "2026-12-21T23:00:00+05:30",
+      "arriveLocal": "2026-12-22T10:00:00+05:30",
+      "duration": 39600,
+      "price": 750,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 25,
+      "risk": {
+       "mu": 3.58,
+       "sigma": 0.9,
+       "pCancel": 0.014,
+       "fogExposure": 0.1
+      }
+     },
+     "kiran": {
+      "optionId": "BLR-flight-22-0",
+      "origin": "BLR",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797907320,
+      "arrive": 1797911640,
+      "departLocal": "2026-12-22T08:12:00+05:30",
+      "arriveLocal": "2026-12-22T09:24:00+05:30",
+      "duration": 4320,
+      "price": 5330,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 40,
+      "risk": {
+       "mu": 2.72,
+       "sigma": 0.8,
+       "pCancel": 0.016,
+       "fogExposure": 0.1
+      }
+     },
+     "sana": {
+      "optionId": "HYD-train-21-2",
+      "origin": "HYD",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797856200,
+      "arrive": 1797915600,
+      "departLocal": "2026-12-21T18:00:00+05:30",
+      "arriveLocal": "2026-12-22T10:30:00+05:30",
+      "duration": 59400,
+      "price": 1060,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 16,
+      "risk": {
+       "mu": 3.76,
+       "sigma": 0.9,
+       "pCancel": 0.018,
+       "fogExposure": 0.2
+      }
+     },
+     "dev": {
+      "optionId": "CCU-flight-22-0",
+      "origin": "CCU",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797904440,
+      "arrive": 1797914520,
+      "departLocal": "2026-12-22T07:24:00+05:30",
+      "arriveLocal": "2026-12-22T10:12:00+05:30",
+      "duration": 10080,
+      "price": 8720,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 23,
+      "risk": {
+       "mu": 3.2,
+       "sigma": 0.8,
+       "pCancel": 0.04,
+       "fogExposure": 0.5
+      }
+     }
+    },
+    "window": {
+     "start": 1797911640,
+     "end": 1797926040,
+     "span": 14400
+    },
+    "target": 1797933240,
+    "risk": {
+     "pAllByTarget": 0.331,
+     "pAnyCancelled": 0.148,
+     "expectedWaitMin": 335.6464399915449
+    },
+    "fair": {
+     "regret": {
+      "arjun": 0.503,
+      "rohan": 0.859,
+      "meera": 0.372,
+      "kiran": 0.549,
+      "sana": 0.618,
+      "dev": 0.619
+     },
+     "maxRegret": 0.859,
+     "worstOff": "rohan"
+    },
+    "totalCost": 24010
+   },
+   {
+    "label": "cheapest",
+    "legs": {
+     "arjun": {
+      "optionId": "MAA-flight-24-0",
+      "origin": "MAA",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1798078680,
+      "arrive": 1798084440,
+      "departLocal": "2026-12-24T07:48:00+05:30",
+      "arriveLocal": "2026-12-24T09:24:00+05:30",
+      "duration": 5760,
+      "price": 6550,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 3,
+      "risk": {
+       "mu": 2.78,
+       "sigma": 0.8,
+       "pCancel": 0.019,
+       "fogExposure": 0.15
+      }
+     },
+     "rohan": {
+      "optionId": "DEL-train-23-3",
+      "origin": "DEL",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1798003440,
+      "arrive": 1798098840,
+      "departLocal": "2026-12-23T10:54:00+05:30",
+      "arriveLocal": "2026-12-24T13:24:00+05:30",
+      "duration": 95400,
+      "price": 2430,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 22,
+      "risk": {
+       "mu": 5.02,
+       "sigma": 0.9,
+       "pCancel": 0.046,
+       "fogExposure": 0.9
+      }
+     },
+     "meera": {
+      "optionId": "BOM-train-23-3",
+      "origin": "BOM",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1798047000,
+      "arrive": 1798086600,
+      "departLocal": "2026-12-23T23:00:00+05:30",
+      "arriveLocal": "2026-12-24T10:00:00+05:30",
+      "duration": 39600,
+      "price": 780,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 39,
+      "risk": {
+       "mu": 3.58,
+       "sigma": 0.9,
+       "pCancel": 0.014,
+       "fogExposure": 0.1
+      }
+     },
+     "kiran": {
+      "optionId": "BLR-train-23-2",
+      "origin": "BLR",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1798038000,
+      "arrive": 1798083000,
+      "departLocal": "2026-12-23T20:30:00+05:30",
+      "arriveLocal": "2026-12-24T09:00:00+05:30",
+      "duration": 45000,
+      "price": 880,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 11,
+      "risk": {
+       "mu": 3.58,
+       "sigma": 0.9,
+       "pCancel": 0.014,
+       "fogExposure": 0.1
+      }
+     },
+     "sana": {
+      "optionId": "HYD-train-23-2",
+      "origin": "HYD",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1798029000,
+      "arrive": 1798088400,
+      "departLocal": "2026-12-23T18:00:00+05:30",
+      "arriveLocal": "2026-12-24T10:30:00+05:30",
+      "duration": 59400,
+      "price": 980,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 33,
+      "risk": {
+       "mu": 3.76,
+       "sigma": 0.9,
+       "pCancel": 0.018,
+       "fogExposure": 0.2
+      }
+     },
+     "dev": {
+      "optionId": "CCU-train-22-2",
+      "origin": "CCU",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797925320,
+      "arrive": 1798062120,
+      "departLocal": "2026-12-22T13:12:00+05:30",
+      "arriveLocal": "2026-12-24T03:12:00+05:30",
+      "duration": 136800,
+      "price": 2110,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 0,
+      "risk": {
+       "mu": 4.3,
+       "sigma": 0.9,
+       "pCancel": 0.03,
+       "fogExposure": 0.5
+      }
+     }
+    },
+    "window": {
+     "start": 1798062120,
+     "end": 1798098840,
+     "span": 36720
+    },
+    "target": 1798106040,
+    "risk": {
+     "pAllByTarget": 0.3355,
+     "pAnyCancelled": 0.138,
+     "expectedWaitMin": 395.46127167224444
+    },
+    "fair": {
+     "regret": {
+      "arjun": 0.583,
+      "rohan": 0.839,
+      "meera": 0.381,
+      "kiran": 0.255,
+      "sana": 0.588,
+      "dev": 0.541
+     },
+     "maxRegret": 0.839,
+     "worstOff": "rohan"
+    },
+    "totalCost": 13730
+   },
+   {
+    "label": "safest",
+    "legs": {
+     "arjun": {
+      "optionId": "MAA-flight-22-1",
+      "origin": "MAA",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797930360,
+      "arrive": 1797936120,
+      "departLocal": "2026-12-22T14:36:00+05:30",
+      "arriveLocal": "2026-12-22T16:12:00+05:30",
+      "duration": 5760,
+      "price": 6640,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 37,
+      "risk": {
+       "mu": 2.6,
+       "sigma": 0.8,
+       "pCancel": 0.01,
+       "fogExposure": 0.15
+      }
+     },
+     "rohan": {
+      "optionId": "DEL-train-21-4",
+      "origin": "DEL",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797868080,
+      "arrive": 1797968160,
+      "departLocal": "2026-12-21T21:18:00+05:30",
+      "arriveLocal": "2026-12-23T01:06:00+05:30",
+      "duration": 100080,
+      "price": 2090,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 33,
+      "risk": {
+       "mu": 5.02,
+       "sigma": 0.9,
+       "pCancel": 0.046,
+       "fogExposure": 0.9
+      }
+     },
+     "meera": {
+      "optionId": "BOM-bus-22-4",
+      "origin": "BOM",
+      "destination": "GOA",
+      "mode": "bus",
+      "depart": 1797953400,
+      "arrive": 1797996600,
+      "departLocal": "2026-12-22T21:00:00+05:30",
+      "arriveLocal": "2026-12-23T09:00:00+05:30",
+      "duration": 43200,
+      "price": 1280,
+      "overnight": true,
+      "arrivalPoint": "Panaji bus stand",
+      "seatsLeft": 34,
+      "risk": {
+       "mu": 3.06,
+       "sigma": 0.7,
+       "pCancel": 0.005,
+       "fogExposure": 0.1
+      }
+     },
+     "kiran": {
+      "optionId": "BLR-flight-22-1",
+      "origin": "BLR",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797946200,
+      "arrive": 1797950520,
+      "departLocal": "2026-12-22T19:00:00+05:30",
+      "arriveLocal": "2026-12-22T20:12:00+05:30",
+      "duration": 4320,
+      "price": 5430,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 0,
+      "risk": {
+       "mu": 2.6,
+       "sigma": 0.8,
+       "pCancel": 0.01,
+       "fogExposure": 0.1
+      }
+     },
+     "sana": {
+      "optionId": "HYD-bus-22-3",
+      "origin": "HYD",
+      "destination": "GOA",
+      "mode": "bus",
+      "depart": 1797948000,
+      "arrive": 1797994800,
+      "departLocal": "2026-12-22T19:30:00+05:30",
+      "arriveLocal": "2026-12-23T08:30:00+05:30",
+      "duration": 46800,
+      "price": 1440,
+      "overnight": true,
+      "arrivalPoint": "Panaji bus stand",
+      "seatsLeft": 26,
+      "risk": {
+       "mu": 3.12,
+       "sigma": 0.7,
+       "pCancel": 0.005,
+       "fogExposure": 0.2
+      }
+     },
+     "dev": {
+      "optionId": "CCU-flight-22-1",
+      "origin": "CCU",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797932160,
+      "arrive": 1797942240,
+      "departLocal": "2026-12-22T15:06:00+05:30",
+      "arriveLocal": "2026-12-22T17:54:00+05:30",
+      "duration": 10080,
+      "price": 6860,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 26,
+      "risk": {
+       "mu": 2.6,
+       "sigma": 0.8,
+       "pCancel": 0.01,
+       "fogExposure": 0.5
+      }
+     }
+    },
+    "window": {
+     "start": 1797936120,
+     "end": 1797996600,
+     "span": 60480
+    },
+    "target": 1798003800,
+    "risk": {
+     "pAllByTarget": 0.831,
+     "pAnyCancelled": 0.094,
+     "expectedWaitMin": 536.5067175985466
+    },
+    "fair": {
+     "regret": {
+      "arjun": 0.59,
+      "rohan": 0.789,
+      "meera": 0.544,
+      "kiran": 0.559,
+      "sana": 0.713,
+      "dev": 0.495
+     },
+     "maxRegret": 0.789,
+     "worstOff": "rohan"
+    },
+    "totalCost": 23740
+   },
+   {
+    "label": "fairest",
+    "legs": {
+     "arjun": {
+      "optionId": "MAA-flight-22-0",
+      "origin": "MAA",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797905880,
+      "arrive": 1797911640,
+      "departLocal": "2026-12-22T07:48:00+05:30",
+      "arriveLocal": "2026-12-22T09:24:00+05:30",
+      "duration": 5760,
+      "price": 5620,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 8,
+      "risk": {
+       "mu": 2.78,
+       "sigma": 0.8,
+       "pCancel": 0.019,
+       "fogExposure": 0.15
+      }
+     },
+     "rohan": {
+      "optionId": "DEL-train-20-4",
+      "origin": "DEL",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797781680,
+      "arrive": 1797881760,
+      "departLocal": "2026-12-20T21:18:00+05:30",
+      "arriveLocal": "2026-12-22T01:06:00+05:30",
+      "duration": 100080,
+      "price": 2020,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 35,
+      "risk": {
+       "mu": 5.02,
+       "sigma": 0.9,
+       "pCancel": 0.046,
+       "fogExposure": 0.9
+      }
+     },
+     "meera": {
+      "optionId": "BOM-bus-21-4",
+      "origin": "BOM",
+      "destination": "GOA",
+      "mode": "bus",
+      "depart": 1797867000,
+      "arrive": 1797910200,
+      "departLocal": "2026-12-21T21:00:00+05:30",
+      "arriveLocal": "2026-12-22T09:00:00+05:30",
+      "duration": 43200,
+      "price": 1390,
+      "overnight": true,
+      "arrivalPoint": "Panaji bus stand",
+      "seatsLeft": 19,
+      "risk": {
+       "mu": 3.06,
+       "sigma": 0.7,
+       "pCancel": 0.005,
+       "fogExposure": 0.1
+      }
+     },
+     "kiran": {
+      "optionId": "BLR-flight-22-0",
+      "origin": "BLR",
+      "destination": "GOA",
+      "mode": "flight",
+      "depart": 1797907320,
+      "arrive": 1797911640,
+      "departLocal": "2026-12-22T08:12:00+05:30",
+      "arriveLocal": "2026-12-22T09:24:00+05:30",
+      "duration": 4320,
+      "price": 5330,
+      "overnight": false,
+      "arrivalPoint": "GOI/GOX airport",
+      "seatsLeft": 40,
+      "risk": {
+       "mu": 2.72,
+       "sigma": 0.8,
+       "pCancel": 0.016,
+       "fogExposure": 0.1
+      }
+     },
+     "sana": {
+      "optionId": "HYD-bus-21-3",
+      "origin": "HYD",
+      "destination": "GOA",
+      "mode": "bus",
+      "depart": 1797861600,
+      "arrive": 1797908400,
+      "departLocal": "2026-12-21T19:30:00+05:30",
+      "arriveLocal": "2026-12-22T08:30:00+05:30",
+      "duration": 46800,
+      "price": 1510,
+      "overnight": true,
+      "arrivalPoint": "Panaji bus stand",
+      "seatsLeft": 29,
+      "risk": {
+       "mu": 3.12,
+       "sigma": 0.7,
+       "pCancel": 0.005,
+       "fogExposure": 0.2
+      }
+     },
+     "dev": {
+      "optionId": "CCU-train-20-2",
+      "origin": "CCU",
+      "destination": "GOA",
+      "mode": "train",
+      "depart": 1797752520,
+      "arrive": 1797889320,
+      "departLocal": "2026-12-20T13:12:00+05:30",
+      "arriveLocal": "2026-12-22T03:12:00+05:30",
+      "duration": 136800,
+      "price": 2100,
+      "overnight": true,
+      "arrivalPoint": "Madgaon station",
+      "seatsLeft": 0,
+      "risk": {
+       "mu": 4.3,
+       "sigma": 0.9,
+       "pCancel": 0.03,
+       "fogExposure": 0.5
+      }
+     }
+    },
+    "window": {
+     "start": 1797881760,
+     "end": 1797911640,
+     "span": 29880
+    },
+    "target": 1797918840,
+    "risk": {
+     "pAllByTarget": 0.7915,
+     "pAnyCancelled": 0.1225,
+     "expectedWaitMin": 155.60311209908386
+    },
+    "fair": {
+     "regret": {
+      "arjun": 0.503,
+      "rohan": 0.775,
+      "meera": 0.577,
+      "kiran": 0.549,
+      "sana": 0.74,
+      "dev": 0.54
+     },
+     "maxRegret": 0.775,
+     "worstOff": "rohan"
+    },
+    "totalCost": 17970
+   }
+  ],
+  "offers": [],
+  "explanation": "Four ways to get all six of you to Goa. 'Tightest' lands everyone within about 4 hours of each other; 'Cheapest' saves the most money; 'Safest' gives the best chance that fog doesn't break the meetup, at the cost of a longer spread of arrivals; 'Fairest' spreads the compromises most evenly.",
+  "explanationFallback": false,
+  "weatherConfidence": "live",
+  "createdAt": 1766301250
+ }
+}

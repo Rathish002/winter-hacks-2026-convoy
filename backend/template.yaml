@@ -1,0 +1,374 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Converge - group trip coordination agent for winter travel.
+  Backend infrastructure (API, compute, orchestration, data, alerts) defined with AWS SAM.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+    Description: Bedrock model ID (or inference profile ID) used by the Strands agents. Use a cheap model while developing.
+  MonitorConfirmTimeoutSeconds:
+    Type: Number
+    Default: 1800
+    Description: How long the monitor waits for the group to confirm a replan before escalating.
+  GitHubRepoUrl:
+    Type: String
+    Default: ""
+    Description: Optional. HTTPS URL of the frontend repo, to create the Amplify Hosting app from IaC.
+  GitHubAccessToken:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional. GitHub token for Amplify Hosting. Leave empty to connect the repo in the Amplify console instead.
+
+Conditions:
+  CreateAmplifyApp: !And
+    - !Not [!Equals [!Ref GitHubRepoUrl, ""]]
+    - !Not [!Equals [!Ref GitHubAccessToken, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    Timeout: 30
+    MemorySize: 512
+    Tracing: Active
+    Layers:
+      - !Ref CommonLayer
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref ConvergeTable
+        DATA_BUCKET: !Ref DataBucket
+        ALERTS_TOPIC_ARN: !Ref AlertsTopic
+        STAGE: !Ref StageName
+        POWERTOOLS_SERVICE_NAME: converge
+
+Resources:
+  # ---------------------------------------------------------------- Data
+  ConvergeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  # ---------------------------------------------------------------- Shared code (converge_common)
+  CommonLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub converge-common-${StageName}
+      Description: Shared contracts and DynamoDB/S3 helpers (converge_common)
+      ContentUri: layers/common/
+      CompatibleRuntimes: [python3.12]
+      CompatibleArchitectures: [arm64]
+      RetentionPolicy: Delete
+    Metadata:
+      BuildMethod: python3.12
+
+  # ---------------------------------------------------------------- Alerts
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Converge trip alerts
+
+  # ---------------------------------------------------------------- API
+  ConvergeApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref StageName
+      TracingEnabled: true
+      Cors:
+        AllowOrigin: "'*'"
+        AllowHeaders: "'Content-Type,X-Invite-Token'"
+        AllowMethods: "'GET,POST,PUT,OPTIONS'"
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/api/
+      Handler: app.handler
+      Environment:
+        Variables:
+          PLANNING_SM_ARN: !Ref PlanningStateMachine
+          MONITOR_SM_ARN: !Ref MonitorStateMachine
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerRole.Arn
+          SCHEDULE_GROUP: !Ref MonitorScheduleGroup
+          AGENT_FUNCTION_NAME: !Ref AgentFunction
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - StepFunctionsExecutionPolicy: { StateMachineName: !GetAtt PlanningStateMachine.Name }
+        - LambdaInvokePolicy: { FunctionName: !Ref AgentFunction }
+        - Statement:
+            - Effect: Allow
+              Action: [states:SendTaskSuccess, states:SendTaskFailure]
+              Resource: "*"
+            - Effect: Allow
+              Action: [sns:Subscribe]
+              Resource: !Ref AlertsTopic
+            - Effect: Allow
+              Action: [scheduler:CreateSchedule, scheduler:DeleteSchedule, scheduler:GetSchedule]
+              Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${MonitorScheduleGroup}/*
+            - Effect: Allow
+              Action: [iam:PassRole]
+              Resource: !GetAtt SchedulerRole.Arn
+      Events:
+        CreateGroup:   { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups", Method: POST } }
+        GetGroup:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}", Method: GET } }
+        SubmitMember:  { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/members", Method: POST } }
+        StartPlanning: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/plan", Method: POST } }
+        GetPlans:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/plans", Method: GET } }
+        Vote:          { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/votes", Method: POST } }
+        RecordBooking: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/journeys/{memberId}", Method: PUT } }
+        Ping:          { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/journeys/{memberId}/signals", Method: POST } }
+        Confirm:       { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/confirm", Method: GET } }
+
+  # >>> CORE & AGENT FUNCTIONS (Rathish)
+  # ---------------------------------------------------------------- Agents (Strands + Bedrock)
+  AgentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/agents/
+      Handler: handlers.handler
+      Timeout: 90
+      MemorySize: 1024
+      Environment:
+        Variables:
+          MODEL_ID: !Ref BedrockModelId
+          MAX_AGENT_CALLS_PER_GROUP: "60"
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream, bedrock:Converse, bedrock:ConverseStream]
+              Resource: "*"
+
+  # ---------------------------------------------------------------- Core engine (plain Python)
+  OptionsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.load_options
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref ConvergeTable }
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+
+  WeatherRiskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.weather_risk
+      Policies:
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+
+  OptimizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.optimize
+      Timeout: 120
+      MemorySize: 1769   # = 1 full vCPU for the Monte Carlo loop
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+
+  NegotiatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.negotiate
+      Timeout: 120
+      MemorySize: 1769
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+
+  LockFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.lock
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+
+  EstimatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.estimate
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+
+  RiskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.assess_risk
+      MemorySize: 1769
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref ConvergeTable }
+
+  AlertPolicyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.alert_policy
+      Environment:
+        Variables:
+          CONFIRM_TIMEOUT_SECONDS: !Ref MonitorConfirmTimeoutSeconds
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+
+  ReplannerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.replan
+      Timeout: 120
+      MemorySize: 1769
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }
+  # <<< CORE & AGENT FUNCTIONS
+
+  # ---------------------------------------------------------------- Orchestration
+  PlanningStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: statemachines/planning.asl.json
+      DefinitionSubstitutions:
+        OptionsFunctionArn: !GetAtt OptionsFunction.Arn
+        WeatherRiskFunctionArn: !GetAtt WeatherRiskFunction.Arn
+        OptimizerFunctionArn: !GetAtt OptimizerFunction.Arn
+        NegotiatorFunctionArn: !GetAtt NegotiatorFunction.Arn
+        AgentFunctionArn: !GetAtt AgentFunction.Arn
+        TableName: !Ref ConvergeTable
+      Policies:
+        - LambdaInvokePolicy: { FunctionName: !Ref OptionsFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref WeatherRiskFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref OptimizerFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref NegotiatorFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref AgentFunction }
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+
+  MonitorStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: statemachines/monitor.asl.json
+      DefinitionSubstitutions:
+        LockFunctionArn: !GetAtt LockFunction.Arn
+        EstimatorFunctionArn: !GetAtt EstimatorFunction.Arn
+        RiskFunctionArn: !GetAtt RiskFunction.Arn
+        AlertPolicyFunctionArn: !GetAtt AlertPolicyFunction.Arn
+        ReplannerFunctionArn: !GetAtt ReplannerFunction.Arn
+        AgentFunctionArn: !GetAtt AgentFunction.Arn
+        AlertsTopicArn: !Ref AlertsTopic
+        ScheduleGroup: !Ref MonitorScheduleGroup
+        TableName: !Ref ConvergeTable
+      Policies:
+        - LambdaInvokePolicy: { FunctionName: !Ref LockFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref EstimatorFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref RiskFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref AlertPolicyFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref ReplannerFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref AgentFunction }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - Statement:
+            - Effect: Allow
+              Action: [scheduler:DeleteSchedule]
+              Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${MonitorScheduleGroup}/*
+
+  MonitorScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub converge-${StageName}
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+      Policies:
+        - PolicyName: StartMonitor
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref MonitorStateMachine
+
+  # ---------------------------------------------------------------- Frontend (optional, from IaC)
+  FrontendApp:
+    Type: AWS::Amplify::App
+    Condition: CreateAmplifyApp
+    Properties:
+      Name: !Sub converge-${StageName}
+      Repository: !Ref GitHubRepoUrl
+      AccessToken: !Ref GitHubAccessToken
+      EnvironmentVariables:
+        - Name: VITE_API_URL
+          Value: !Sub https://${ConvergeApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+
+  FrontendBranch:
+    Type: AWS::Amplify::Branch
+    Condition: CreateAmplifyApp
+    Properties:
+      AppId: !GetAtt FrontendApp.AppId
+      BranchName: main
+      EnableAutoBuild: true
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${ConvergeApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+  TableName:
+    Value: !Ref ConvergeTable
+  DataBucketName:
+    Value: !Ref DataBucket
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic
+  PlanningStateMachineArn:
+    Value: !Ref PlanningStateMachine
+  MonitorStateMachineArn:
+    Value: !Ref MonitorStateMachine
+  FrontendUrl:
+    Condition: CreateAmplifyApp
+    Value: !Sub https://main.${FrontendApp.DefaultDomain}

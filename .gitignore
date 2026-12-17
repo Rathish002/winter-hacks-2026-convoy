@@ -1,0 +1,7 @@
+.aws-sam/
+__pycache__/
+node_modules/
+dist/
+.env*
+tools/mockdata/data/*.json
+.venv/

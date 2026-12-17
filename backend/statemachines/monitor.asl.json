@@ -1,0 +1,199 @@
+{
+  "Comment": "Converge MonitorWorkflow: one run per group per EventBridge tick. Estimate -> risk -> alert level -> (replan + confirm) -> arrival check.",
+  "StartAt": "AcquireLock",
+  "States": {
+    "AcquireLock": {
+      "Type": "Task",
+      "Comment": "Prevents two overlapping runs for the same group (conditional write with expiry).",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${LockFunctionArn}",
+        "Payload": { "action": "acquire", "groupId.$": "$.groupId", "owner.$": "$$.Execution.Name" }
+      },
+      "ResultSelector": { "acquired.$": "$.Payload.acquired" },
+      "ResultPath": "$.lock",
+      "Next": "LockAcquired"
+    },
+    "LockAcquired": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.lock.acquired", "BooleanEquals": true, "Next": "Estimate" }],
+      "Default": "SkipOverlappingRun"
+    },
+    "SkipOverlappingRun": { "Type": "Succeed" },
+    "Estimate": {
+      "Type": "Task",
+      "Comment": "B3: predict-update filter per journey; variance grows with staleness; multi-source fusion.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${EstimatorFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "ReleaseLockOnError" }],
+      "Next": "AssessRisk"
+    },
+    "AssessRisk": {
+      "Type": "Task",
+      "Comment": "B2/B4: Monte Carlo P(miss meetup) + urgency (time until fallback options close).",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${RiskFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "ReleaseLockOnError" }],
+      "Next": "DecideAlert"
+    },
+    "DecideAlert": {
+      "Type": "Task",
+      "Comment": "B4: tiered thresholds with hysteresis, cooldown and de-duplication. Returns level, allArrived, confirmTimeoutSeconds.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${AlertPolicyFunctionArn}", "Payload.$": "$" },
+      "OutputPath": "$.Payload",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "ReleaseLockOnError" }],
+      "Next": "RouteByLevel"
+    },
+    "RouteByLevel": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.level", "StringEquals": "ACT", "Next": "Replan" },
+        { "Variable": "$.level", "StringEquals": "HEADS_UP", "Next": "ComposeHeadsUp" }
+      ],
+      "Default": "CheckArrival"
+    },
+    "ComposeHeadsUp": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AgentFunctionArn}",
+        "Payload": { "mode": "compose_alert", "level": "HEADS_UP", "groupId.$": "$.groupId", "assessmentId.$": "$.assessmentId" }
+      },
+      "ResultSelector": { "subject.$": "$.Payload.subject", "text.$": "$.Payload.text" },
+      "ResultPath": "$.message",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.composeError", "Next": "CheckArrival" }],
+      "Next": "PublishHeadsUp"
+    },
+    "PublishHeadsUp": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertsTopicArn}",
+        "Subject.$": "$.message.subject",
+        "Message.$": "$.message.text",
+        "MessageAttributes": { "groupId": { "DataType": "String", "StringValue.$": "$.groupId" } }
+      },
+      "ResultPath": null,
+      "Next": "CheckArrival"
+    },
+    "Replan": {
+      "Type": "Task",
+      "Comment": "B5/B6: Plan B lookup first; else re-optimize only changeable legs with a change penalty.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${ReplannerFunctionArn}", "Payload": { "action": "propose", "groupId.$": "$.groupId", "assessmentId.$": "$.assessmentId" } },
+      "ResultSelector": { "proposalId.$": "$.Payload.proposalId", "hasProposal.$": "$.Payload.hasProposal" },
+      "ResultPath": "$.replan",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "Escalate" }],
+      "Next": "HasProposal"
+    },
+    "HasProposal": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.replan.hasProposal", "BooleanEquals": true, "Next": "ComposeAlert" }],
+      "Default": "Escalate"
+    },
+    "ComposeAlert": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AgentFunctionArn}",
+        "Payload": { "mode": "compose_alert", "level": "ACT", "groupId.$": "$.groupId", "assessmentId.$": "$.assessmentId", "proposalId.$": "$.replan.proposalId" }
+      },
+      "ResultSelector": { "subject.$": "$.Payload.subject", "text.$": "$.Payload.text" },
+      "ResultPath": "$.message",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.composeError", "Next": "RequestConfirmation" }],
+      "Next": "RequestConfirmation"
+    },
+    "RequestConfirmation": {
+      "Type": "Task",
+      "Comment": "Stores the task token under a short confirmation id, emails a confirm link via SNS, and waits.",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${ReplannerFunctionArn}",
+        "Payload": {
+          "action": "request_confirmation",
+          "groupId.$": "$.groupId",
+          "proposalId.$": "$.replan.proposalId",
+          "message.$": "$.message",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "TimeoutSecondsPath": "$.confirmTimeoutSeconds",
+      "ResultPath": "$.confirmation",
+      "Catch": [
+        { "ErrorEquals": ["States.Timeout"], "ResultPath": "$.timeout", "Next": "Escalate" },
+        { "ErrorEquals": ["Rejected"], "ResultPath": "$.rejection", "Next": "CheckArrival" },
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "Escalate" }
+      ],
+      "Next": "ApplyPlan"
+    },
+    "ApplyPlan": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${ReplannerFunctionArn}", "Payload": { "action": "apply", "groupId.$": "$.groupId", "proposalId.$": "$.replan.proposalId" } },
+      "ResultPath": null,
+      "Next": "CheckArrival"
+    },
+    "Escalate": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertsTopicArn}",
+        "Subject": "Converge: organiser decision needed",
+        "Message.$": "States.Format('Group {}: a journey is at high risk and no confirmed replan exists yet. Open the dashboard to choose an option.', $.groupId)",
+        "MessageAttributes": {
+          "groupId": { "DataType": "String", "StringValue.$": "$.groupId" },
+          "role": { "DataType": "String", "StringValue": "organiser" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "CheckArrival"
+    },
+    "CheckArrival": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.allArrived", "BooleanEquals": true, "Next": "DeleteSchedule" }],
+      "Default": "ReleaseLock"
+    },
+    "DeleteSchedule": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:scheduler:deleteSchedule",
+      "Parameters": { "Name.$": "States.Format('converge-{}', $.groupId)", "GroupName": "${ScheduleGroup}" },
+      "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": null, "Next": "MarkComplete" }],
+      "Next": "MarkComplete"
+    },
+    "MarkComplete": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${TableName}",
+        "Key": { "PK": { "S.$": "States.Format('GROUP#{}', $.groupId)" }, "SK": { "S": "META" } },
+        "UpdateExpression": "SET #s = :s",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": { ":s": { "S": "ARRIVED" } }
+      },
+      "ResultPath": null,
+      "Next": "ReleaseLock"
+    },
+    "ReleaseLock": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${LockFunctionArn}", "Payload": { "action": "release", "groupId.$": "$.groupId", "owner.$": "$$.Execution.Name" } },
+      "ResultPath": null,
+      "End": true
+    },
+    "ReleaseLockOnError": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${LockFunctionArn}", "Payload": { "action": "release", "groupId.$": "$.groupId", "owner.$": "$$.Execution.Name" } },
+      "ResultPath": null,
+      "Next": "MonitorFailed"
+    },
+    "MonitorFailed": { "Type": "Fail", "Error": "MonitorFailed", "Cause": "A monitoring step failed; the next tick will retry." }
+  }
+}
