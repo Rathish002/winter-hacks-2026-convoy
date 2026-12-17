@@ -1,0 +1,10 @@
+# Files where Claude must ask before every edit (glob patterns, relative to the repo root).
+# The learning_guard hook reads this file. Remove a line to stop protecting that file.
+backend/src/core/engine.py
+backend/src/core/planning.py
+backend/src/core/travel.py
+backend/statemachines/*.asl.json
+backend/src/agents/prompts.py
+backend/src/agents/capture.py
+backend/src/agents/guard.py
+shared/contracts/fixtures/fog_scenario.json
