@@ -15,6 +15,15 @@ const istTimeFormatter = new Intl.DateTimeFormat("en-IN", {
   hour12: true,
 });
 
+const istAxisFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: false,
+});
+
 const inrFormatter = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 0,
 });
@@ -25,6 +34,10 @@ export function formatIstDateTime(epochSec: number): string {
 
 export function formatIstTime(epochSec: number): string {
   return istTimeFormatter.format(new Date(epochSec * 1000));
+}
+
+export function formatIstAxis(epochSec: number): string {
+  return istAxisFormatter.format(new Date(epochSec * 1000));
 }
 
 export function formatIstRange(fromEpoch: number, toEpoch: number): string {
