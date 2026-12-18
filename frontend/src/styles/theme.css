@@ -574,11 +574,19 @@ h3 {
   position: sticky;
   top: var(--space-2);
   z-index: 1000;
-  max-height: 45vh;
+  max-height: 55vh;
   overflow-y: auto;
   border-radius: var(--radius-md);
   padding: var(--space-4);
   box-shadow: 0 4px 12px rgba(19, 34, 53, 0.16);
+}
+
+@media (min-width: 600px) {
+  .sticky-alert {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 .alert-heads-up {
@@ -674,4 +682,66 @@ h3 {
 .stale-warn {
   color: var(--color-amber-text);
   font-weight: 600;
+}
+
+/* V5+: Alternatives, forecast, fog-ahead strip, hub markers */
+.alt-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-2);
+}
+
+@media (min-width: 560px) {
+  .alt-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.alt-card {
+  background: #FFFFFF;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.alt-chain {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-navy-dark);
+  background: var(--color-ice);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.fog-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fog-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
+
+.fog-source {
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
+
+.map-pin-hub {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }

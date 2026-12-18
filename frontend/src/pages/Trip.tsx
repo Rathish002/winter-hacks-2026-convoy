@@ -11,7 +11,7 @@ import { DemoPanel } from "../components/trip/DemoPanel";
 import { JourneyList } from "../components/trip/JourneyList";
 import { MyJourney } from "../components/trip/MyJourney";
 import { TripMap } from "../components/trip/TripMap";
-import { captureTokenFromUrl, getSession } from "../session";
+import { captureTokenFromUrl, getSession, updateSession } from "../session";
 
 function formatUpdatedAgo(updatedAtEpoch: number, nowEpoch: number): string {
   const diffMin = Math.max(0, Math.round((nowEpoch - updatedAtEpoch) / 60));
@@ -35,6 +35,15 @@ export function Trip() {
 
   const session = groupId ? getSession(groupId) : null;
   const isDemo = searchParams.get("demo") === "1";
+  const [viewerOverride, setViewerOverride] = useState<string | undefined>(() => {
+    const asParam = searchParams.get("as");
+    if (asParam !== null) {
+      return asParam || undefined;
+    }
+    return isDemo ? undefined : session?.memberId;
+  });
+
+  const currentMemberId = viewerOverride ?? (isDemo ? undefined : session?.memberId);
 
   const fetchLive = useCallback(async () => {
     if (!groupId) {
@@ -97,18 +106,22 @@ export function Trip() {
     };
   }, [groupId, fetchLive]);
 
-  async function handleRespond(proposalId: string, accept: boolean) {
+  async function handleRespond(proposalId: string, accept: boolean, alternativeIndex?: 0 | 1) {
     if (!groupId || !live) {
       return;
     }
     setRespondError(null);
     setAnswering(true);
     const memberId =
-      session?.memberId ?? live.pendingProposal?.member ?? live.journeys[0]?.memberId ?? "member";
+      currentMemberId ?? live.pendingProposal?.member ?? live.journeys[0]?.memberId ?? "member";
 
     try {
-      await respondProposal(groupId, proposalId, { memberId, accept });
-      setToast(accept ? "Change accepted — updating plan." : "Proposal rejected.");
+      await respondProposal(groupId, proposalId, {
+        memberId,
+        accept,
+        ...(accept && alternativeIndex !== undefined ? { alternativeIndex } : {}),
+      });
+      setToast(accept ? "Change accepted — updating plan." : "Kept current plan.");
       await fetchLive();
     } catch (err) {
       if (err instanceof ApiError && err.status === 410) {
@@ -143,13 +156,23 @@ export function Trip() {
     );
   }
 
+  function handleSelectViewer(memberId: string) {
+    const nextId = memberId || undefined;
+    setViewerOverride(nextId);
+    if (groupId && nextId) {
+      updateSession(groupId, { memberId: nextId });
+    }
+  }
+
   return (
     <div className="stack-md">
       <AlertBanner
         live={live}
+        currentMemberId={currentMemberId}
+        isOrganiser={!isDemo && Boolean(session?.isOrganiser)}
         answering={answering}
         respondError={respondError}
-        onRespond={(pid, accept) => void handleRespond(pid, accept)}
+        onRespond={(pid, accept, idx) => void handleRespond(pid, accept, idx)}
       />
 
       <div className="row-between">
@@ -176,14 +199,21 @@ export function Trip() {
       <MyJourney
         groupId={groupId}
         journeys={live.journeys}
-        sessionMemberId={session?.memberId}
+        sessionMemberId={currentMemberId}
         nowEpoch={nowEpoch}
         onUpdated={fetchLive}
         onNotify={(msg) => setToast(msg)}
       />
 
       {isDemo ? (
-        <DemoPanel groupId={groupId} onUpdated={fetchLive} onNotify={(msg) => setToast(msg)} />
+        <DemoPanel
+          groupId={groupId}
+          journeys={live.journeys}
+          viewerMemberId={currentMemberId}
+          onSelectViewer={handleSelectViewer}
+          onUpdated={fetchLive}
+          onNotify={(msg) => setToast(msg)}
+        />
       ) : null}
 
       <Toast message={toast} onDismiss={() => setToast(null)} />

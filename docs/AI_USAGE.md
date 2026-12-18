@@ -14,3 +14,4 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-18 | C1 | Applied v1.1 contract files as provided (diff-checked supersets), ran pytest + tsc, drafted PR text | reviewed diff, approved scope, commits and opens PR | normal |
 | 2026-12-18 | V1+ | FogMode parameter, FOG_MODE env on core monitor Lambdas, RiskFunction S3 read + 60s timeout, samconfig demo=demo | reviewed | normal |
 | 2026-12-18 | V2+ | SNS audience filter policies, alternativeIndex on /respond & /confirm, v1.1 + compat API tests | reviewed | normal |
+| 2026-12-18 | V5+ | Personal traveller banner, 2-option alternative cards, forecast/fog-ahead strip, hub map markers | reviewed, verifies rohan vs arjun views | normal |
