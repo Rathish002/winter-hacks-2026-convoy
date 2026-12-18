@@ -83,6 +83,9 @@ if (typeof window !== "undefined") {
   window.__convergeMock = {
     setLive: (mode: "watch" | "act") => {
       state.liveMode = mode;
+      if (mode === "act") {
+        state.liveAct = clone(liveActFixture as LiveView);
+      }
     },
   };
 }
@@ -382,24 +385,56 @@ export async function mockRespondProposal(
     throw new ApiError(410, "This decision was already made");
   }
   pending.status = req.accept ? "ACCEPTED" : "REJECTED";
-  if (req.accept && pending.type === "planB" && pending.option) {
-    const j = state.liveAct.journeys.find((item) => item.memberId === pending.member);
-    if (j) {
-      j.optionId = pending.option.optionId;
-      j.mode = pending.option.mode;
-      j.depart = pending.option.depart;
-      j.scheduledArrive = pending.option.arrive;
-      j.arrivalPoint = pending.option.arrivalPoint;
-      j.status = "REPLANNED";
-      j.pMiss = 0.04;
-      j.etaEpoch = pending.option.arrive + 600;
-      if (j.estimate) {
-        j.estimate.delayMin = 10;
-        j.estimate.sdMin = 8;
-        j.estimate.stalenessMin = 0;
+  if (req.accept) {
+    const altIdx = req.alternativeIndex ?? 0;
+    const alt = pending.alternatives?.[altIdx];
+    if (alt) {
+      pending.chosenIndex = altIdx;
+      const j = state.liveAct.journeys.find((item) => item.memberId === pending.member);
+      if (alt.kind === "reroute" && j) {
+        const lastSeg = alt.segments[alt.segments.length - 1];
+        if (lastSeg && lastSeg.mode !== "taxi") {
+          j.mode = lastSeg.mode;
+          j.optionId = `${lastSeg.from}-${lastSeg.mode}-22`;
+        }
+        j.scheduledArrive = alt.arriveEpoch;
+        j.etaEpoch = alt.arriveEpoch;
+        j.status = "REPLANNED";
+        j.pMiss = Math.max(0, Math.round((1 - alt.pOnTime) * 100) / 100);
+        j.nextHub = null;
+        j.fogAhead = [];
+        j.forecast = { delayMin: 10, sdMin: 12 };
+        if (j.estimate) {
+          j.estimate.delayMin = 10;
+          j.estimate.sdMin = 12;
+          j.estimate.stalenessMin = 0;
+        }
+      } else if (alt.kind === "shiftMeetup" && alt.newTargetEpoch) {
+        state.liveAct.meetupTargetEpoch = alt.newTargetEpoch;
+        if (j) {
+          j.pMiss = Math.max(0, Math.round((1 - alt.pOnTime) * 100) / 100);
+        }
       }
+      state.liveAct.alert = { level: "WATCH", sentAt: Math.floor(Date.now() / 1000) };
+    } else if (pending.type === "planB" && pending.option) {
+      const j = state.liveAct.journeys.find((item) => item.memberId === pending.member);
+      if (j) {
+        j.optionId = pending.option.optionId;
+        j.mode = pending.option.mode;
+        j.depart = pending.option.depart;
+        j.scheduledArrive = pending.option.arrive;
+        j.arrivalPoint = pending.option.arrivalPoint;
+        j.status = "REPLANNED";
+        j.pMiss = 0.04;
+        j.etaEpoch = pending.option.arrive + 600;
+        if (j.estimate) {
+          j.estimate.delayMin = 10;
+          j.estimate.sdMin = 8;
+          j.estimate.stalenessMin = 0;
+        }
+      }
+      state.liveAct.alert = { level: "WATCH", sentAt: Math.floor(Date.now() / 1000) };
     }
-    state.liveAct.alert = { level: "WATCH", sentAt: Math.floor(Date.now() / 1000) };
   }
   state.liveAct.pendingProposal = null;
   return { recorded: true };

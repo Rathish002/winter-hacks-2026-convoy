@@ -61,6 +61,24 @@ export function formatDuration(seconds: number): string {
   return `${hours} h ${mins} min`;
 }
 
+export function formatSignedDelay(delayMin: number): string {
+  const rounded = Math.round(delayMin);
+  if (rounded === 0) {
+    return "0 m";
+  }
+  const sign = rounded > 0 ? "+" : "-";
+  const abs = Math.abs(rounded);
+  const hours = Math.floor(abs / 60);
+  const mins = abs % 60;
+  if (hours === 0) {
+    return `${sign}${mins} m`;
+  }
+  if (mins === 0) {
+    return `${sign}${hours} h`;
+  }
+  return `${sign}${hours} h ${mins} m`;
+}
+
 export function istLocalInputToIso(localValue: string): string {
   const trimmed = localValue.trim();
   if (!trimmed) {
