@@ -120,7 +120,7 @@ def submit_member(event: dict[str, Any], group_id: str, body: dict[str, Any]) ->
         "version": store.now(),
     }
     app.put_item(group_id, models.SK.member(member_id), member)
-    groups.subscribe_email(email, group_id)
+    groups.subscribe_email(email, group_id, audience=member_id)
 
     if group["status"] == "PLANS_READY":
         try:
