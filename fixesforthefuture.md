@@ -105,3 +105,28 @@ Needs:
   (`{memberId: int} | null`), replacing or alongside `compensationPerOther`.
 - Engine (R1): compute `extraCost` and the capped split in `_compensation`; tests for capping and redistribution.
 - API + voting UI (Vimal): two-stage step (conceder first, then group). Mediator text (R4) describes both stages.
+
+## 5. Ask (or adapt) preferences at alert time in `score_alternative`
+**Raised by Rathish, 19 Dec.** `score_alternative` ranks in-transit alternatives with the weights captured before the
+trip (`member.soft.weights`, e.g. Rohan cost 60 / time 20 / comfort 20). It never asks the traveller at alert time,
+although priorities shift under pressure (stuck in fog, friends waiting -> time matters more than cost).
+Today the traveller still chooses between the top 1-2 alternatives (`alternativeIndex`), so no decision is automatic.
+
+Options:
+1. Emergency weights: during ACT, boost the time weight (e.g. x2) before scoring. Engine-only, small.
+2. One-tap question in the alert ("Cheapest / Fastest / Safest?"), re-rank with matching weights; fall back to stored
+   weights if no answer before the decision deadline. Needs API + UI (Vimal) and a contract field for the answer.
+3. Always present a spread: best-by-score plus the most reliable or the cheapest as the second alternative (R3 replan).
+Recommended first: 1 + 3 (no contract change).
+
+## 6. Fog-aware risk for the alternative legs in `reroute_options`
+**Raised by Rathish, 19 Dec.** When replanning, only the train-to-hub leg is fog-aware (forecast_arrival). The flight
+leg uses the option's static mock `risk` from options.json and the taxi uses the fixed `hubs.json taxi.risk`, so fog at
+the hub airport at departure time, or night fog on the highway, is ignored (a fogged-in BDQ flight still shows ~99%).
+
+Fix:
+- Pass `fog_at` into `reroute_options` (R3+ caller already builds it).
+- Flight: fog = fog_at(hub, flight depart) (METAR where `metarIcao` exists) -> scale pCancel / mu with the same
+  fog -> risk mapping as the planning WeatherRisk step (R2), before the Monte Carlo.
+- Taxi: fog along the road at departure -> extra minutes via fog_delay_rate (or lower kmPerHour at night in fog).
+- Tests: dense fog at BDQ at 15:30 -> flight pOnTime drops and stay/taxi can win; clear -> unchanged.

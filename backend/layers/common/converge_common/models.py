@@ -1,4 +1,4 @@
-"""Converge contracts v1 (Python mirror of shared/contracts/CONTRACTS.md).
+"""Converge contracts v1.1 (Python mirror of shared/contracts/CONTRACTS.md).
 Shipped to every Lambda through the CommonLayer. Do not edit without a contracts/* PR."""
 from __future__ import annotations
 
@@ -14,7 +14,10 @@ JourneyStatus = Literal["PLANNED", "BOOKED", "TRAVELLING", "REPLANNED", "ARRIVED
 SignalType = Literal["gps", "checkin", "official", "arrived", "cancelled"]
 CheckinStatus = Literal["moving", "crawling", "stuck"]
 AlertLevel = Literal["WATCH", "HEADS_UP", "ACT"]
-ProposalType = Literal["planB", "shiftMeetup"]
+ProposalType = Literal["planB", "shiftMeetup", "reroute", "stay"]
+FogSource = Literal["metar", "forecast", "baseline", "demo"]
+AlternativeKind = Literal["stay", "reroute", "planB", "shiftMeetup"]
+SegmentMode = Literal["flight", "train", "bus", "taxi"]
 ProposalStatus = Literal["PENDING", "ACCEPTED", "REJECTED", "EXPIRED"]
 
 CITY_CODES = ("DEL", "CCU", "BOM", "BLR", "HYD", "MAA")
@@ -164,6 +167,31 @@ class Assessment(TypedDict):
     estimates: dict       # {memberId: {"delayMin","sdMin","stalenessMin","cancelled","arrived"}}
 
 
+# "from" is a Python keyword, so Segment uses the functional TypedDict syntax.
+Segment = TypedDict("Segment", {"mode": SegmentMode, "from": str, "to": str, "depart": int, "arrive": int,
+                                "price": int, "risk": Risk, "label": str})
+
+
+class Alternative(TypedDict):
+    kind: AlternativeKind
+    via: Optional[str]
+    segments: list        # list[Segment]
+    arriveEpoch: int
+    extraCost: int
+    pOnTime: float
+    needsConcession: Optional[Relaxation]
+    newTargetEpoch: Optional[int]
+    score: float
+    summary: str
+
+
+class FogPoint(TypedDict):
+    hub: str
+    at: int
+    fog: float
+    source: FogSource
+
+
 class Proposal(TypedDict, total=False):
     proposalId: str
     type: ProposalType
@@ -172,8 +200,10 @@ class Proposal(TypedDict, total=False):
     newTargetEpoch: Optional[int]
     status: ProposalStatus
     confirmId: str
-    message: dict         # {"subject", "text"}
+    message: dict         # {"subject", "text", "travellerSubject"?, "travellerText"?}
     createdAt: int
+    alternatives: list    # list[Alternative], 1-2, best first (v1.1)
+    chosenIndex: Optional[int]
 
 
 # ---------------------------------------------------------------- DynamoDB keys
@@ -206,6 +236,15 @@ class SK:
     def proposal(epoch: int) -> str: return f"PROPOSAL#{epoch}"
     @staticmethod
     def confirm(confirm_id: str) -> str: return f"CONFIRM#{confirm_id}"
+
+
+FOG_MODES = ("live", "demo")
+AUDIENCE_GROUP = "group"
+
+
+def fog_level_from_visibility(visibility_m: float) -> float:
+    """Contract §7.6: <=200 m -> 1.0 (dense), >=2000 m -> 0.0 (clear)."""
+    return max(0.0, min(1.0, (2000.0 - float(visibility_m)) / 1800.0))
 
 
 TTL_DAYS = {"RUN": 14, "PLANSET": 30, "SIGNAL": 3, "ASSESS": 7, "PROPOSAL": 7, "CONFIRM": 2}
