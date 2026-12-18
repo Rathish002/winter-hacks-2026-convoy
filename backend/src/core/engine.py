@@ -50,6 +50,42 @@ def feasible_options(member: dict, options: list[dict]) -> list[dict]:
     return out
 
 
+MODE_COMFORT = {"flight": 0, "train": 1, "bus": 2}     # lower = more comfortable (same order as personal_cost)
+DOMINANCE_SLACK_MIN = 60
+
+
+def _dominates(a: dict, b: dict) -> bool:
+    """a is at least as good as b on every axis and strictly better on one."""
+    if not (b["arrive"] - DOMINANCE_SLACK_MIN * MIN <= a["arrive"] <= b["arrive"]):
+        return False
+    ca, cb = MODE_COMFORT.get(a["mode"], 1), MODE_COMFORT.get(b["mode"], 1)
+    oa, ob = bool(a.get("overnight")), bool(b.get("overnight"))
+    if a["price"] > b["price"] or ca > cb or (oa and not ob):
+        return False
+    return (a["arrive"], a["price"], ca, oa) != (b["arrive"], b["price"], cb, ob)
+
+
+def dominance_prune(options: list[dict]) -> list[dict]:
+    """Drop options that another option of the SAME origin dominates (R1 spec item 2): it arrives no later, costs
+    no more, is as comfortable (mode) and is not overnight when this one is not, and is strictly better somewhere.
+
+    Deviation from the spec: "arrive <=" is limited to arriving at most DOMINANCE_SLACK_MIN earlier. For a group
+    meetup a much earlier arrival is not simply better (it can widen the window everyone must fit in), so pruning
+    late options by any earlier one would hide the tightest plans. Exact duplicates keep the first one.
+    Order of the survivors is preserved. O(n^2) per origin; n is small (tens of options per person).
+    """
+    out, seen = [], set()
+    for b in options:
+        key = (b["origin"], b["mode"], b["arrive"], b["price"], bool(b.get("overnight")))
+        if key in seen:
+            continue                                             # exact duplicate of a kept option
+        if any(a is not b and a["origin"] == b["origin"] and _dominates(a, b) for a in options):
+            continue
+        seen.add(key)
+        out.append(b)
+    return out
+
+
 # ----------------------------------------------------------------------------- A2
 def smallest_windows(options_by_person: dict[str, list[dict]], k: int = 25) -> list[dict]:
     """Sweep all options sorted by arrival; keep a min-heap with one pointer per person.
@@ -165,7 +201,7 @@ def fairness(plan: dict, members: dict) -> dict:
 
 # ----------------------------------------------------------------------------- full solve
 def solve(members: dict, options: list[dict], target_slack_min: int = 120, mc_runs: int = 2000) -> dict:
-    by_person = {p: feasible_options(m, options) for p, m in members.items()}
+    by_person = {p: dominance_prune(feasible_options(m, options)) for p, m in members.items()}
     blocked = [p for p, opts in by_person.items() if not opts]
     if blocked:
         return {"feasible": False, "blocked": blocked, "plans": []}
@@ -194,6 +230,56 @@ def solve(members: dict, options: list[dict], target_slack_min: int = 120, mc_ru
 def plan_score(plan: dict) -> float:
     """Lower is better. Used by the negotiator to compare counterfactuals."""
     return (plan["window"]["span"] / 3600) * 2 + plan["totalCost"] / 2000 + (1 - plan["risk"]["pAllByTarget"]) * 10 + plan["fair"]["maxRegret"] * 5
+
+
+# ----------------------------------------------------------------------------- backups (R1 spec item 4)
+BACKUP_MIN_FOG_EXPOSURE = 0.3
+BACKUP_MIN_P_CANCEL = 0.03
+
+
+def _risk(o: dict) -> dict:
+    return {**DEFAULT_RISK, **(o.get("risk") or {})}
+
+
+def compute_backups(plan: dict, members: dict, options: list[dict], horizon_h: int = 8) -> dict:
+    """Plan B per risky leg: {memberId: Option} (with "needsConcession" when it needs one of the member's relaxations).
+
+    A leg is risky if risk.fogExposure >= 0.3 or pCancel >= 0.03. A backup has the same origin, a different optionId,
+    arrives within horizon_h of the leg's planned arrival, has seatsLeft > 0, is less risky (lower mu, or lower
+    pCancel) and either satisfies the member's hard constraints or becomes feasible with ONE relaxable item.
+    Preference: no concession first, then lowest mu, then lowest price. Members without a risky leg or without a
+    usable backup are left out. Returned options are copies; inputs are not modified.
+    """
+    backups = {}
+    for p, leg in plan["legs"].items():
+        lr = _risk(leg)
+        if lr.get("fogExposure", 0) < BACKUP_MIN_FOG_EXPOSURE and lr["pCancel"] < BACKUP_MIN_P_CANCEL:
+            continue
+        m = members[p]
+        variants = [(None, m)]
+        for r in m.get("relaxable", []):
+            if r in RELAXATIONS:
+                trial = deepcopy(m)
+                RELAXATIONS[r](trial)
+                if trial != m:
+                    variants.append((r, trial))
+        best = None
+        for o in options:
+            orr = _risk(o)
+            if (o["origin"] != leg["origin"] or o["optionId"] == leg["optionId"] or o.get("seatsLeft", 1) <= 0
+                    or abs(o["arrive"] - leg["arrive"]) > horizon_h * HOUR
+                    or not (orr["mu"] < lr["mu"] or orr["pCancel"] < lr["pCancel"])):
+                continue
+            concession = next((r for r, mv in variants if feasible_options(mv, [o])), False)
+            if concession is False:
+                continue
+            key = (concession is not None, orr["mu"], o["price"])
+            if best is None or key < best[0]:
+                best = (key, o, concession)
+        if best:
+            _, o, concession = best
+            backups[p] = {**deepcopy(o), **({"needsConcession": concession} if concession else {})}
+    return backups
 
 
 # ----------------------------------------------------------------------------- A5
@@ -278,6 +364,30 @@ def negotiate(members: dict, options: list[dict], mc_runs: int = 400) -> dict:
 
 
 # ----------------------------------------------------------------------------- B3
+MAX_DELAY_SEC = 48 * 3600
+MAX_GAIN_PER_30MIN = 90 * MIN        # a train can fall behind at most 90 min per 30 min (stopped + slack)
+MAX_RECOVERY_PER_30MIN = 30 * MIN    # ... and catch up at most 30 min per 30 min
+PLAUSIBLE_SLACK_MIN = 30             # tolerance for estimate error at (almost) zero elapsed time
+
+
+def is_plausible_measurement(state: dict, delay_sec: float, ts: int) -> bool:
+    """Gate a delay measurement before kalman_update (R1 spec item 5).
+
+    Rejects: negative delays, delays over 48 h, and changes vs the current estimate faster than +90 min / -30 min
+    per 30 min elapsed since state["t"]. Beyond the spec, every change gets a tolerance of
+    max(PLAUSIBLE_SLACK_MIN, 2 x current sd), because the estimate itself is uncertain: without it a reading
+    taken moments after the last update, slightly off the estimate, would be thrown away.
+    Note for callers: the rate limits assume `ts` is the real measurement time. A demo replay that sends big jumps
+    seconds apart must send realistic (back-dated) timestamps or skip this gate.
+    """
+    if delay_sec is None or not math.isfinite(delay_sec) or delay_sec < 0 or delay_sec > MAX_DELAY_SEC:
+        return False
+    elapsed_30 = max(ts - state["t"], 0) / (30 * MIN)
+    slack = max(PLAUSIBLE_SLACK_MIN * MIN, 2 * math.sqrt(max(state.get("delayVar", 0), 0)))
+    change = delay_sec - state["delayMean"]
+    return -(MAX_RECOVERY_PER_30MIN * elapsed_30 + slack) <= change <= MAX_GAIN_PER_30MIN * elapsed_30 + slack
+
+
 MEASUREMENT_NOISE = {"gps": (5 * MIN) ** 2, "official": (10 * MIN) ** 2, "checkin": (15 * MIN) ** 2}   # r, seconds^2
 STATUS_MIN_FOG = {"stuck": 0.8, "crawling": 0.6}     # a check-in status implies at least this much "fog" for predict
 
