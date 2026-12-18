@@ -16,6 +16,11 @@ Parameters:
     Type: Number
     Default: 1800
     Description: How long the monitor waits for the group to confirm a replan before escalating.
+  FogMode:
+    Type: String
+    AllowedValues: [live, demo]
+    Default: live
+    Description: Fog data source for monitor Lambdas (live = METAR/Open-Meteo/baseline, demo = fog_scenario.json).
 
 Globals:
   Function:
@@ -214,6 +219,9 @@ Resources:
     Properties:
       CodeUri: src/core/
       Handler: handlers.estimate
+      Environment:
+        Variables:
+          FOG_MODE: !Ref FogMode
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
@@ -223,9 +231,14 @@ Resources:
     Properties:
       CodeUri: src/core/
       Handler: handlers.assess_risk
+      Timeout: 60
       MemorySize: 1769
+      Environment:
+        Variables:
+          FOG_MODE: !Ref FogMode
       Policies:
         - DynamoDBReadPolicy: { TableName: !Ref ConvergeTable }
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }
 
   AlertPolicyFunction:
     Type: AWS::Serverless::Function
@@ -235,6 +248,7 @@ Resources:
       Environment:
         Variables:
           CONFIRM_TIMEOUT_SECONDS: !Ref MonitorConfirmTimeoutSeconds
+          FOG_MODE: !Ref FogMode
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
 
@@ -245,6 +259,9 @@ Resources:
       Handler: handlers.replan
       Timeout: 120
       MemorySize: 1769
+      Environment:
+        Variables:
+          FOG_MODE: !Ref FogMode
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - S3ReadPolicy: { BucketName: !Ref DataBucket }

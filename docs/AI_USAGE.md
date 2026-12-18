@@ -12,4 +12,5 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-17 | V4 | Plans page, animated checklist, AI summary, offers, PlanCards, SVG timeline, voting UI | reviewed, verifies mock infeasible->ready->lock flow | normal |
 | 2026-12-17 | V5 | Live trip monitor, sticky AlertBanner, react-leaflet TripMap, JourneyList, MyJourney, DemoPanel | reviewed, verifies watch->ACT->accept flow | normal |
 | 2026-12-18 | C1 | Applied v1.1 contract files as provided (diff-checked supersets), ran pytest + tsc, drafted PR text | reviewed diff, approved scope, commits and opens PR | normal |
+| 2026-12-18 | V1+ | FogMode parameter, FOG_MODE env on core monitor Lambdas, RiskFunction S3 read + 60s timeout, samconfig demo=demo | reviewed | normal |
 | 2026-12-18 | V2+ | SNS audience filter policies, alternativeIndex on /respond & /confirm, v1.1 + compat API tests | reviewed | normal |
