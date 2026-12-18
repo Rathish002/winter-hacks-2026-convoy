@@ -6,12 +6,23 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | Date (IST) | Module | Claude generated | Human wrote | Mode |
 |---|---|---|---|---|
 | 2026-12-17 | M0 | repo restructure, contracts, test harness | reviewed and committed | normal |
+| 2026-12-18 | R1 | `alert_level` kept from the AI-generated starter + `test_alert_level.py` (17 cases) | approach (two thresholds per level); review | pair mode |
+| 2026-12-18 | R1 | `smallest_windows` revealed (starter code, explained line by line) + `test_smallest_windows.py` (brute-force oracle) | approach (advance the min pointer); review | revealed |
+| 2026-12-18 | R1 | `sample_delay` + `monte_carlo` hardened (defaults, n guard, rounding, JSON safety) + `test_monte_carlo.py` | review | pair mode |
+| 2026-12-18 | R1 | `kalman_update` hardened (stuck/crawling fog, keeps `cancelled`, no clock rewind, null-delay check-ins) + `test_kalman.py` | review | pair mode |
 | 2026-12-17 | V1 | SAM template updates, samconfig envs, budget.yaml, amplify.yml, CI workflow, README docs | reviewed, deploys and verifies stack | normal |
 | 2026-12-17 | V2 | REST API router & 6 modular handlers + pytest/moto API test suite | reviewed, tests and curl-verifies deployed API | normal |
 | 2026-12-17 | V3 | Vite+React+TS foundation, winter CSS theme, API client+mocks, session, onboarding pages | reviewed, verifies mock flow in browser | normal |
 | 2026-12-17 | V4 | Plans page, animated checklist, AI summary, offers, PlanCards, SVG timeline, voting UI | reviewed, verifies mock infeasible->ready->lock flow | normal |
 | 2026-12-17 | V5 | Live trip monitor, sticky AlertBanner, react-leaflet TripMap, JourneyList, MyJourney, DemoPanel | reviewed, verifies watch->ACT->accept flow | normal |
 | 2026-12-18 | C1 | Applied v1.1 contract files as provided (diff-checked supersets), ran pytest + tsc, drafted PR text | reviewed diff, approved scope, commits and opens PR | normal |
+| 2026-12-18 | R1 | negotiate hardening (compensation vs reference price, budget cap, dedupe, no-op skip, sort, max 5) + 14 tests | pair mode on request; Rathish reviews and explains | pair |
+| 2026-12-18 | R1+ | fog_delay_rate, taxi_segment, transit test fixtures; TODO(human) stubs + tests for forecast_arrival, reroute_options, score_alternative | Rathish writes the three YOU WRITE functions | normal |
+| 2026-12-18 | R1+ | forecast_arrival (segment walk, fog at time of passage, capped recovery, correlated sd) | pair mode on request; Rathish chose to hand it over | pair |
+| 2026-12-19 | R1+ | reroute_options + score_alternative (hub ETAs from fogAhead, flight/taxi reroutes, constraint/concession check, Monte Carlo pOnTime, weighted score); fixture flight time fix | pair mode on request; Rathish chose to hand it over | pair |
+| 2026-12-19 | R1+ | reroute timing rules: AIRPORT_LEAD_MIN (ride + 2 h before flight), BOOKING_LEAD_MIN decision deadline per hub + 2 tests | Rathish specified the rules | pair |
+| 2026-12-19 | R1 | dominance_prune (+ used in solve), compute_backups, is_plausible_measurement + test_engine.py (19 tests) | pair mode on 'next'; Rathish reviews | pair |
+| 2026-12-19 | R5+ | make_mock_data: --out/--seed/validate(), hub-airport flights, HYD day bus; seed_data uploads hubs + fog_scenario; simulator rewrite (scenario replay, --trigger-monitor, alternatives); test_mockdata | Rathish reviews | normal |
 | 2026-12-18 | V1+ | FogMode parameter, FOG_MODE env on core monitor Lambdas, RiskFunction S3 read + 60s timeout, samconfig demo=demo | reviewed | normal |
 | 2026-12-18 | V2+ | SNS audience filter policies, alternativeIndex on /respond & /confirm, v1.1 + compat API tests | reviewed | normal |
 | 2026-12-18 | V5+ | Personal traveller banner, 2-option alternative cards, forecast/fog-ahead strip, hub map markers | reviewed, verifies rohan vs arjun views | normal |
