@@ -1,0 +1,146 @@
+{
+ "_note": "MOCK route data for the demo. Hubs are stations a journey passes before Goa. progress = fraction of scheduled travel time from departure (0..1). Distances and airports are approximate; label as estimates.",
+ "routes": {
+  "DEL-train": [
+   {
+    "code": "KOTA",
+    "name": "Kota Jn",
+    "lat": 25.18,
+    "lon": 75.83,
+    "progress": 0.17,
+    "airport": null,
+    "metarIcao": null,
+    "roadKmToGoa": 1250,
+    "transferMinToAirport": null,
+    "fogZone": "high"
+   },
+   {
+    "code": "BRC",
+    "name": "Vadodara Jn",
+    "lat": 22.31,
+    "lon": 73.18,
+    "progress": 0.38,
+    "airport": "BDQ",
+    "metarIcao": "VABO",
+    "roadKmToGoa": 900,
+    "transferMinToAirport": 120,
+    "fogZone": "medium"
+   },
+   {
+    "code": "PNVL",
+    "name": "Panvel",
+    "lat": 18.99,
+    "lon": 73.12,
+    "progress": 0.62,
+    "airport": "BOM",
+    "metarIcao": "VABB",
+    "roadKmToGoa": 540,
+    "transferMinToAirport": 150,
+    "fogZone": "low"
+   },
+   {
+    "code": "RN",
+    "name": "Ratnagiri",
+    "lat": 16.99,
+    "lon": 73.3,
+    "progress": 0.8,
+    "airport": null,
+    "metarIcao": null,
+    "roadKmToGoa": 250,
+    "transferMinToAirport": null,
+    "fogZone": "low"
+   }
+  ],
+  "CCU-train": [
+   {
+    "code": "BBS",
+    "name": "Bhubaneswar",
+    "lat": 20.27,
+    "lon": 85.84,
+    "progress": 0.12,
+    "airport": "BBI",
+    "metarIcao": "VEBS",
+    "roadKmToGoa": 1750,
+    "transferMinToAirport": 90,
+    "fogZone": "medium"
+   },
+   {
+    "code": "BZA",
+    "name": "Vijayawada Jn",
+    "lat": 16.52,
+    "lon": 80.62,
+    "progress": 0.4,
+    "airport": "VGA",
+    "metarIcao": "VOBZ",
+    "roadKmToGoa": 900,
+    "transferMinToAirport": 90,
+    "fogZone": "low"
+   },
+   {
+    "code": "UBL",
+    "name": "Hubballi",
+    "lat": 15.35,
+    "lon": 75.14,
+    "progress": 0.82,
+    "airport": "HBX",
+    "metarIcao": "VOHB",
+    "roadKmToGoa": 170,
+    "transferMinToAirport": 60,
+    "fogZone": "low"
+   }
+  ]
+ },
+ "destination": {
+  "code": "GOA",
+  "name": "Madgaon / Goa",
+  "lat": 15.27,
+  "lon": 73.96,
+  "metarIcao": "VOGO"
+ },
+ "taxi": {
+  "kmPerHour": 55,
+  "pricePerKm": 14,
+  "pickupMin": 30,
+  "risk": {
+   "mu": 3.2,
+   "sigma": 0.6,
+   "pCancel": 0.01,
+   "fogExposure": 0.3
+  }
+ },
+ "fogDelayTable": [
+  {
+   "minFog": 0.8,
+   "label": "dense",
+   "minPerScheduledHour": 30,
+   "sdPerScheduledHour": 15
+  },
+  {
+   "minFog": 0.4,
+   "label": "moderate",
+   "minPerScheduledHour": 12,
+   "sdPerScheduledHour": 8
+  },
+  {
+   "minFog": 0.0,
+   "label": "clear",
+   "minPerScheduledHour": -3,
+   "sdPerScheduledHour": 4
+  }
+ ],
+ "fogNightBaseline": {
+  "_note": "Fallback when no forecast/observation: fog = fogZoneFactor x hourFactor",
+  "hourFactor": {
+   "0-1": 0.5,
+   "2-9": 1.0,
+   "10-11": 0.4,
+   "12-21": 0.05,
+   "22-23": 0.3
+  },
+  "fogZoneFactor": {
+   "high": 0.9,
+   "medium": 0.5,
+   "low": 0.1
+  }
+ }
+}
