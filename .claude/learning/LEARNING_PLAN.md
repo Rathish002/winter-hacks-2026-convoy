@@ -23,6 +23,9 @@ CLAUDE-tier or EXTEND-tier work first, never for the Tier-1 algorithms unless yo
 | YOU WRITE | `alert_level` with hysteresis | thresholds with hysteresis (Schmitt trigger) to avoid flapping |
 | YOU EXTEND | `fairness`, `compute_backups`, `is_plausible_measurement` | normalised regret, min-max fairness; constrained selection; outlier gating |
 | CLAUDE WRITES | `dominance_prune`, JSON-safety helpers, brute-force test oracle, test harness | — |
+| YOU WRITE | forecast_arrival: segment-by-segment forecast with time-of-passage fog and correlated uncertainty | forecasting under uncertainty; error propagation |
+| YOU WRITE | reroute_options + score_alternative: generate and rank stay / reroute / shift-meetup | multimodal search; multi-criteria scoring with constraints |
+| CLAUDE WRITES | fog_delay_rate, taxi_segment, alternative test fixtures | — |
 
 Teach-back (answer in 3 lines each, as in an interview):
 1. Why does the heap sweep find the smallest covering window, and what is its complexity?
