@@ -1,19 +1,30 @@
 import { useState } from "react";
 import fogScenario from "@contracts/fixtures/fog_scenario.json";
-import type { SignalRequest } from "@contracts/types";
+import type { LiveJourney, SignalRequest } from "@contracts/types";
 import { ApiError, sendSignal } from "../../api/client";
 import { Button } from "../Button";
 import { ErrorBanner } from "../ErrorBanner";
+import { Field } from "../Field";
 
 interface DemoPanelProps {
   groupId: string;
+  journeys: LiveJourney[];
+  viewerMemberId?: string;
+  onSelectViewer: (memberId: string) => void;
   onUpdated: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
 const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === "true";
 
-export function DemoPanel({ groupId, onUpdated, onNotify }: DemoPanelProps) {
+export function DemoPanel({
+  groupId,
+  journeys,
+  viewerMemberId,
+  onSelectViewer,
+  onUpdated,
+  onNotify,
+}: DemoPanelProps) {
   const [sendingIdx, setSendingIdx] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,6 +67,28 @@ export function DemoPanel({ groupId, onUpdated, onNotify }: DemoPanelProps) {
           </div>
         ) : null}
       </div>
+
+      {journeys.length > 0 ? (
+        <Field
+          id="demo-viewer-select"
+          label="Preview alert view as"
+          hint="Switch between the affected traveller (rohan) and another friend (arjun)."
+        >
+          <select
+            id="demo-viewer-select"
+            className="select"
+            value={viewerMemberId ?? ""}
+            onChange={(e) => onSelectViewer(e.target.value)}
+          >
+            <option value="">Group viewer (default)</option>
+            {journeys.map((j) => (
+              <option key={j.memberId} value={j.memberId}>
+                {j.name} ({j.memberId})
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
 
       <p className="muted" style={{ margin: 0 }}>
         {fogScenario.description}
