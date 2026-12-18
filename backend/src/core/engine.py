@@ -194,42 +194,84 @@ def plan_score(plan: dict) -> float:
 
 
 # ----------------------------------------------------------------------------- A5
+def _add_mode(mode: str):
+    def relax(m: dict) -> None:
+        modes = m["hard"].get("modes")
+        if modes and mode not in modes:      # empty/missing list already means "all modes": nothing to relax
+            modes.append(mode)
+    return relax
+
+
 RELAXATIONS = {
     "noOvernight": lambda m: m["hard"].__setitem__("noOvernight", False),
     "budget+15%": lambda m: m.__setitem__("budget", round(m["budget"] * 1.15)),
-    "modes+flight": lambda m: m["hard"].setdefault("modes", []).append("flight"),
-    "modes+bus": lambda m: m["hard"].setdefault("modes", []).append("bus"),
-    "modes+train": lambda m: m["hard"].setdefault("modes", []).append("train"),
+    "modes+flight": _add_mode("flight"),
+    "modes+bus": _add_mode("bus"),
+    "modes+train": _add_mode("train"),
 }
+UNLOCKS = "unlocks a plan"
+MAX_OFFERS = 5
+
+
+def _reference_price(member: dict, options: list[dict]) -> int | None:
+    """What this member would have paid without conceding: their cheapest originally feasible option,
+    else their cheapest option from their origin at all, else None (nothing to compare with)."""
+    pool = feasible_options(member, options) or [o for o in options if o["origin"] == member["origin"]]
+    return min((o["price"] for o in pool), default=None)
+
+
+def _compensation(plan: dict, member_id: str, members: dict, options: list[dict]) -> int | None:
+    """Extra price the conceding member pays, split evenly across the others (integer INR, >= 0).
+    None if there is nobody to share with, no reference price, or the share would push anyone over budget."""
+    others = [q for q in members if q != member_id]
+    ref = _reference_price(members[member_id], options)
+    if not others or ref is None:
+        return None
+    share = max(round((plan["legs"][member_id]["price"] - ref) / len(others)), 0)
+    if any(plan["legs"][q]["price"] + share > members[q]["budget"] for q in others):
+        return None
+    return share
 
 
 def negotiate(members: dict, options: list[dict], mc_runs: int = 400) -> dict:
-    """Constraint pricing: relax one constraint for one person at a time, re-solve,
-    and rank concessions by how much they improve the group plan."""
+    """Constraint pricing (A5): for each member and each concession they marked relaxable, relax just that
+    one constraint, re-solve, and price the concession by how much it improves the best group plan.
+
+    gain = plan_score(best base plan) - plan_score(best plan after the concession)   (plan_score: lower is better)
+           or "unlocks a plan" when the group had no plan before and has one after.
+    Only concessions with a positive gain become offers. Offers are de-duplicated by (member, concession),
+    sorted best first ("unlocks a plan" first, then lowest resulting score) and capped at MAX_OFFERS.
+    Each offer matches CONTRACTS.md "Offer": {member, concession, gain, compensationPerOther, plan}.
+    `members` is never mutated.
+    """
     base = solve(members, options, mc_runs=mc_runs)
-    base_score = min((plan_score(p) for p in base["plans"]), default=math.inf)
-    offers = []
+    base_score = min((plan_score(p) for p in base["plans"]), default=None)   # None = no base plan
+    scored, seen = [], set()
     for p, m in members.items():
         for r in m.get("relaxable", []):
-            if r not in RELAXATIONS:
+            if r not in RELAXATIONS or (p, r) in seen:
                 continue
+            seen.add((p, r))
             trial = deepcopy(members)
             RELAXATIONS[r](trial[p])
+            if trial[p] == members[p]:                # concession changes nothing (e.g. mode already allowed)
+                continue
             res = solve(trial, options, mc_runs=mc_runs)
             if not res["plans"]:
                 continue
             best = min(res["plans"], key=plan_score)
-            gain = base_score - plan_score(best)
-            if gain > 0:
-                extra = best["legs"][p]["price"] - (base["plans"][0]["legs"][p]["price"] if base["plans"] else 0)
-                others = max(len(members) - 1, 1)
-                offers.append({
-                    "member": p, "concession": r, "gain": round(gain, 2) if math.isfinite(gain) else "unlocks a plan",
-                    "compensationPerOther": max(round(extra / others), 0) if base["plans"] else None,
-                    "plan": best,
-                })
-    offers.sort(key=lambda o: (-(o["gain"] if isinstance(o["gain"], float) else 1e9)))
-    return {"baseFeasible": base["feasible"], "offers": offers[:5]}
+            score = plan_score(best)
+            if base_score is None:
+                gain = UNLOCKS
+            elif base_score - score > 0:
+                gain = round(base_score - score, 2)
+            else:
+                continue                              # no improvement: not worth asking anyone for
+            offer = {"member": p, "concession": r, "gain": gain,
+                     "compensationPerOther": _compensation(best, p, members, options), "plan": best}
+            scored.append((gain != UNLOCKS, score, offer))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return {"baseFeasible": base["feasible"], "offers": [o for *_, o in scored[:MAX_OFFERS]]}
 
 
 # ----------------------------------------------------------------------------- B3

@@ -15,3 +15,4 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-17 | V3 | Vite+React+TS foundation, winter CSS theme, API client+mocks, session, onboarding pages | reviewed, verifies mock flow in browser | normal |
 | 2026-12-17 | V4 | Plans page, animated checklist, AI summary, offers, PlanCards, SVG timeline, voting UI | reviewed, verifies mock infeasible->ready->lock flow | normal |
 | 2026-12-17 | V5 | Live trip monitor, sticky AlertBanner, react-leaflet TripMap, JourneyList, MyJourney, DemoPanel | reviewed, verifies watch->ACT->accept flow | normal |
+| 2026-12-18 | R1 | negotiate hardening (compensation vs reference price, budget cap, dedupe, no-op skip, sort, max 5) + 14 tests | pair mode on request; Rathish reviews and explains | pair |

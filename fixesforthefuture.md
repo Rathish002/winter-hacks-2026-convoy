@@ -87,3 +87,21 @@ crawling one ~30. The model has no notion that a train can stop.
 - Do it together with fix #2 (GPS -> `delaySec`) or cap drift when there has been no real measurement for a while;
   a stronger drift without measurements makes false alerts come sooner.
 - Update `backend/tests/core/test_kalman.py` (spec numbers will change).
+
+## 4. Two-stage concession payment (conceder first, then a capped split)
+**Suggested by Rathish, 18 Dec.** Today `negotiate` only suggests `compensationPerOther` (an even split of the
+conceder's extra cost, or `null` if any share breaks someone's budget). Nothing is charged; friends decide by voting.
+
+Wanted flow:
+1. The conceding member is asked first: "accept the concession and pay the extra ₹X yourself?"
+2. Only if they refuse to pay, the extra is split across the others.
+3. A split never pushes anyone over budget: each member pays at most their headroom (budget − planned price);
+   fill evenly, redistribute what capped members cannot pay (whole INR).
+4. If the others' total headroom < extra, no split is possible: the conceder either pays or declines; if they
+   decline, the concession is not used and the next offer is tried. The concession itself is never dropped by the engine.
+
+Needs:
+- Contract change (`contracts/*` PR, both approve): `Offer.extraCost` (int INR) and `Offer.compensationSplit`
+  (`{memberId: int} | null`), replacing or alongside `compensationPerOther`.
+- Engine (R1): compute `extraCost` and the capped split in `_compensation`; tests for capping and redistribution.
+- API + voting UI (Vimal): two-stage step (conceder first, then group). Mediator text (R4) describes both stages.
