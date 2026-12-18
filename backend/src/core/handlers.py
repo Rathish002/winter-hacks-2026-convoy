@@ -1,10 +1,11 @@
-"""Lambda entry points for the core engine. Each handler receives the Step Functions state,
-does one job, and returns the state with its results added (large artifacts go to DynamoDB,
-only ids travel through Step Functions to stay under the 256 KB payload limit)."""
-import json
+"""Lambda entry module for the core functions. template.yaml points every core Lambda at `handlers.<name>`, so
+this module re-exports the handlers that live elsewhere and the template never needs renames:
+  planning (R2, planning_steps.py): load_options, weather_risk, optimize, negotiate
+  travel   (R3, below until R3 moves them): lock, estimate, assess_risk, alert_policy, replan, prepare_travel
+Each handler receives the Step Functions state, does one job, and returns the state with its results added (large
+artifacts go to DynamoDB, only ids travel through Step Functions to stay under the 256 KB payload limit)."""
 import math
 import os
-import urllib.request
 import uuid
 
 import boto3
@@ -12,78 +13,15 @@ from botocore.exceptions import ClientError
 
 import engine
 from converge_common import store
+from planning_steps import load_options, negotiate, optimize, weather_risk  # noqa: F401  (re-exported for template.yaml)
 
 sns = boto3.client("sns")
 TOPIC = os.environ.get("ALERTS_TOPIC_ARN", "")
-CITY_COORDS = {"DEL": (28.61, 77.21), "CCU": (22.57, 88.36), "BOM": (19.08, 72.88),
-               "BLR": (12.97, 77.59), "HYD": (17.39, 78.49), "MAA": (13.08, 80.27)}
 
 
-# ------------------------------------------------------------------ planning
-def load_options(event, _ctx):
-    gid = event["groupId"]
-    group = store.get(gid, "META")
-    mem = store.members(gid)
-    lo, hi = group["arriveFromEpoch"], group["arriveToEpoch"]
-    opts = [o for o in store.load_options() if lo <= o["arrive"] <= hi and o.get("seatsLeft", 1) > 0]
-    by_person = {p: engine.feasible_options(m, opts) for p, m in mem.items()}
-    run_id = event.get("runId") or uuid.uuid4().hex[:10]
-    store.put(gid, f"RUN#{run_id}#OPTIONS", {"options": opts}, ttl_days=14)
-    return {**event, "runId": run_id, "memberCount": len(mem),
-            "noOptions": [p for p, o in by_person.items() if not o]}
-
-
-def _fog_forecast(origin: str) -> float | None:
-    """0..1 fog level from Open-Meteo hourly visibility (min over next 48 h). None if unavailable."""
-    lat, lon = CITY_COORDS.get(origin, (None, None))
-    if lat is None:
-        return None
-    url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-           f"&hourly=visibility&forecast_days=2&timezone=Asia%2FKolkata")
-    try:
-        with urllib.request.urlopen(url, timeout=4) as r:
-            vis = [v for v in json.load(r)["hourly"]["visibility"] if v is not None]
-        worst = min(vis) if vis else 10000
-        return max(0.0, min(1.0, (2000 - worst) / 1800))  # <200 m -> 1.0, >2 km -> 0
-    except Exception:
-        return None
-
-
-def weather_risk(event, _ctx):
-    """B1: scale each option's delay distribution by the live fog forecast at its origin.
-    Edge case: if the API fails, keep the historical baseline and flag lower confidence."""
-    gid, run = event["groupId"], event["runId"]
-    opts = store.get(gid, f"RUN#{run}#OPTIONS")["options"]
-    fog = {c: _fog_forecast(c) for c in {o["origin"] for o in opts}}
-    for o in opts:
-        f = fog.get(o["origin"])
-        if f is not None:
-            r = o["risk"]
-            r["mu"] = round(r["mu"] + 0.8 * f * r.get("fogExposure", 0), 3)
-            r["pCancel"] = round(min(r["pCancel"] * (1 + 2 * f), 0.5), 4)
-    store.put(gid, f"RUN#{run}#OPTIONS", {"options": opts}, ttl_days=14)
-    return {**event, "fogForecast": fog, "weatherConfidence": "live" if all(v is not None for v in fog.values()) else "baseline"}
-
-
-def optimize(event, _ctx):
-    gid, run = event["groupId"], event["runId"]
-    mem = store.members(gid)
-    opts = store.get(gid, f"RUN#{run}#OPTIONS")["options"]
-    res = engine.solve(mem, opts)
-    plan_set = f"{run}"
-    store.put(gid, f"PLANSET#{plan_set}", {"plans": res["plans"], "blocked": res["blocked"], "feasible": res["feasible"]}, ttl_days=30)
-    return {**event, "planSetId": plan_set, "feasible": res["feasible"], "blocked": res["blocked"]}
-
-
-def negotiate(event, _ctx):
-    gid, run = event["groupId"], event["runId"]
-    mem = store.members(gid)
-    opts = store.get(gid, f"RUN#{run}#OPTIONS")["options"]
-    neg = engine.negotiate(mem, opts)
-    ps = store.get(gid, f"PLANSET#{event['planSetId']}")
-    ps["offers"] = neg["offers"]
-    store.put(gid, f"PLANSET#{event['planSetId']}", ps, ttl_days=30)
-    return {**event, "offerCount": len(neg["offers"])}
+def prepare_travel(event, _ctx):
+    """Creates LOCKED_PLAN and JOURNEY#* when a plan is locked (CONTRACTS.md §5). Implemented in R3."""
+    raise NotImplementedError("prepare_travel is implemented in module R3")
 
 
 # ------------------------------------------------------------------ monitoring
