@@ -11,14 +11,14 @@
           "PK": { "S.$": "States.Format('GROUP#{}', $.groupId)" },
           "SK": { "S": "META" }
         },
-        "UpdateExpression": "SET #s = :s, planningExecution = :e",
-        "ExpressionAttributeNames": { "#s": "status" },
+        "UpdateExpression": "SET planningExecution = :e",
         "ExpressionAttributeValues": {
-          ":s": { "S": "PLANNING" },
           ":e": { "S.$": "$$.Execution.Id" }
         }
       },
+      "Comment": "The API already set status PLANNING (with a conditional write); this only records the execution id.",
       "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
       "Next": "GenerateOptions"
     },
     "GenerateOptions": {
@@ -62,6 +62,7 @@
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": { "FunctionName": "${NegotiatorFunctionArn}", "Payload.$": "$" },
       "OutputPath": "$.Payload",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2 }],
       "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
       "Next": "Mediate"
     },
@@ -106,7 +107,7 @@
         },
         "UpdateExpression": "SET #s = :s, lastError = :e",
         "ExpressionAttributeNames": { "#s": "status" },
-        "ExpressionAttributeValues": { ":s": { "S": "PLANNING_FAILED" }, ":e": { "S.$": "States.JsonToString($.error)" } }
+        "ExpressionAttributeValues": { ":s": { "S": "PLANNING_FAILED" }, ":e": { "S.$": "States.Format('{}: {}', $.error.Error, $.error.Cause)" } }
       },
       "ResultPath": null,
       "Next": "PlanningFailed"
