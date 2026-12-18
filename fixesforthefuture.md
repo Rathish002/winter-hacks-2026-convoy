@@ -5,6 +5,8 @@ Suggestions and fixes to come back to after the current work. Newest at the bott
 | # | Date | Area | Fix |
 |---|---|---|---|
 | 1 | 2026-12-18 | Mock data / risk model | Make `fogExposure` real data instead of hard-coded values |
+| 2 | 2026-12-18 | Estimator inputs (API / R3 `estimate`) | Compute `delaySec` from GPS position so real pings correct the Kalman drift |
+| 3 | 2026-12-18 | Estimator model (R1 `kalman_update`) | Better predict step: a train in fog may crawl or stop; drift is far too small |
 
 ---
 
@@ -35,3 +37,53 @@ rests on a guess.
   `https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=VIDP&data=vsby&...` returns half-hourly
   visibility in miles (Delhi VIDP Dec 2023 shows 0.4-0.75 mi = real fog). Stations: VIDP DEL, VECC CCU, VABB BOM,
   VOBL BLR, VOHS HYD, VOMM MAA. Check IEM's attribution terms before using.
+
+---
+
+## 2. Compute `delaySec` from GPS position
+
+**Now:** the frontend GPS ping (`frontend/src/components/trip/MyJourney.tsx`) sends only `lat`/`lon`; nothing turns a
+position into a delay. `kalman_update` only learns from a `delay` number, so real pings run the predict step only.
+The predict step adds fog drift (`0.15 * fog` s/min), so with no real measurements an on-time train in fog 0.9 drifts
+~8 min late per hour (~81 min after 10 h) -> inflated `pMiss` -> false HEADS_UP / ACT alerts.
+Today only scripted signals (`tools/simulator/simulate_fog.py`, DemoPanel replaying `fog_scenario.json`) carry `delaySec`.
+
+**Want:** derive `delaySec` from each GPS ping, so real pings feed the update step (GPS is the most trusted sensor,
+r = (5 min)^2) and cancel the drift when the train is on time.
+
+**Notes / ideas:**
+- Simple version: progress fraction f = distance travelled from origin / total origin->Goa distance (great-circle);
+  scheduled time at f = depart + f * duration; `delaySec = max(0, now - scheduled time at f)`. Label it an approximation
+  (straight line != track; trains don't move at constant speed).
+- Better: route polyline + intermediate station times in the mock dataset, then project the ping onto the route.
+- Where: API on signal ingest (Vimal, `backend/src/api/travel.py`) or `estimate` (Rathish, R3). Agree first; the
+  Signal shape already has `delaySec`, so no contract change is needed.
+- Related: let check-ins carry a rough number ("+30 min / +1 h / +2 h") as a cheap extra sensor (frontend, Vimal).
+- Consider also capping or dropping fog drift when there has been no real measurement for a long time.
+
+---
+
+## 3. Better predict step in `kalman_update`
+
+**Now:** prediction is `mean += drift * dt_min` with `drift = 0.15 * fog` s/min -> at most ~9 min of delay per hour
+(fog 1.0); a `stuck` check-in only raises fog to 0.8 (~7 min/h). But a stopped train loses 60 min per hour and a
+crawling one ~30. The model has no notion that a train can stop.
+
+**Want:** a prediction that reflects how trains actually lose time in fog.
+
+**Options (smallest first):**
+1. Speed-based drift: delay rate = 1 - actual/scheduled speed (stopped = 1.0 min/min, half speed = 0.5); make the
+   fog -> rate mapping steeper (e.g. dense fog ~0.5). Tuning values; find real data if possible.
+2. Check-in status sets the rate: `stuck` 1.0, `crawling` 0.5, `moving` ~0, none -> fog-based rate. No new state.
+3. Mode-switching filter (IMM): probabilities of moving / crawling / stopped; fog raises switching odds;
+   prediction = probability-weighted rate. Most principled, most work.
+4. 2-D Kalman filter, state [delay, delayRate]: learns "still losing ~10 min/h" from recent readings.
+   Adds `delayRate` to `Journey.estimator` -> contract change (`contracts/*` branch, both approve).
+5. Per-journey prior: use the option's `risk.mu` / `fogExposure` to set its starting rate.
+
+**Notes:**
+- Recommended first step: options 1 + 2 (small, no contract change).
+- R1 spec item 6 says "keep the current model", so this is a deliberate change to the spec.
+- Do it together with fix #2 (GPS -> `delaySec`) or cap drift when there has been no real measurement for a while;
+  a stronger drift without measurements makes false alerts come sooner.
+- Update `backend/tests/core/test_kalman.py` (spec numbers will change).
