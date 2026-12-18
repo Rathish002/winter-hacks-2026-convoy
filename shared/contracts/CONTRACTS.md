@@ -1,4 +1,4 @@
-# Converge integration contracts (v1)
+# Converge integration contracts (v1.1)
 
 This file is the single source of truth for every shape that crosses a module boundary.
 `types.ts` (frontend) and `backend/layers/common/converge_common/models.py` (backend) mirror it.
@@ -27,7 +27,9 @@ Conventions
 | `SignalType` | `gps`, `checkin`, `official`, `arrived`, `cancelled` |
 | `CheckinStatus` | `moving`, `crawling`, `stuck` |
 | `AlertLevel` | `WATCH`, `HEADS_UP`, `ACT` |
-| `ProposalType` | `planB`, `shiftMeetup` |
+| `FogSource` (v1.1) | `metar`, `forecast`, `baseline`, `demo` |
+| `AlternativeKind` (v1.1) | `stay`, `reroute`, `planB`, `shiftMeetup` |
+| `ProposalType` | `planB`, `shiftMeetup`, `reroute`, `stay` (v1.1) |
 | `ProposalStatus` | `PENDING`, `ACCEPTED`, `REJECTED`, `EXPIRED` |
 | Limits | max 12 members per group; min 2 submitted members to plan; free text max 1500 chars |
 
@@ -154,8 +156,8 @@ All `/groups/{groupId}/**` routes require header `X-Invite-Token`. Errors: `{ "e
 | 7 | `PUT /groups/{groupId}/journeys/{memberId}` | `{ optionId, arriveEpoch? }` | 200 `{ ok: true }` |
 | 8 | `POST /groups/{groupId}/journeys/{memberId}/signals` | `{ type, ts?, status?, delaySec?, lat?, lon? }` | 202 `{ ok: true }` |
 | 9 | `GET /groups/{groupId}/live` | – | 200 `LiveView` |
-| 10 | `POST /groups/{groupId}/proposals/{proposalId}/respond` | `{ memberId, accept: boolean }` | 200 `{ recorded: true }` · 410 if already answered |
-| 11 | `GET /confirm?g=&c=&a=yes\|no` | – | 302 redirect to `{frontendUrl}/g/{g}/trip?confirmed=yes\|no` (or 410 HTML page) |
+| 10 | `POST /groups/{groupId}/proposals/{proposalId}/respond` | `{ memberId, accept: boolean, alternativeIndex?: 0\|1 }` (v1.1) | 200 `{ recorded: true }` · 410 if already answered |
+| 11 | `GET /confirm?g=&c=&a=yes\|no&i=0\|1` (v1.1: `i` = alternative index) | – | 302 redirect to `{frontendUrl}/g/{g}/trip?confirmed=yes\|no` (or 410 HTML page) |
 
 `GroupView`
 ```json
@@ -206,3 +208,51 @@ API only: `PLANNING_SM_ARN`, `MONITOR_SM_ARN`, `SCHEDULER_ROLE_ARN`, `SCHEDULE_G
 Agent only: `MODEL_ID`, `MAX_AGENT_CALLS_PER_GROUP`; AlertPolicy only: `CONFIRM_TIMEOUT_SECONDS`.
 
 Frontend (`frontend/.env`): `VITE_API_URL`, `VITE_USE_MOCKS` (`true` = serve `shared/contracts/fixtures/*` instead of calling the API).
+
+---------------------------------------------------------------------------------------------------
+## 7. v1.1 — Forward delay forecast and in-transit replanning
+
+Additive changes; nothing in §1–§6 was removed. Owners: R1/R3/R4/R5 Rathish, V1/V2/V5 Vimal.
+
+### 7.1 Route hubs — `shared/contracts/hubs.json` (MOCK, owner R5)
+`routes["<origin>-<mode>"]` = ordered hubs `{ code, name, lat, lon, progress (0..1 of scheduled duration), airport|null,
+metarIcao|null, roadKmToGoa, transferMinToAirport|null, fogZone }`, plus `destination`, `taxi` (kmPerHour, pricePerKm,
+pickupMin, risk), `fogDelayTable` (fog → extra minutes and sd per scheduled hour) and `fogNightBaseline`.
+The seed script uploads it to S3 as `data/hubs.json` (Lambdas read it from there).
+Hub airports may appear as `Option.origin` in `data/options.json` (e.g. `BDQ` flights to Goa). `Option.origin` is therefore
+a CityCode **or** a hub airport code.
+
+### 7.2 Segment and Alternative
+```json
+Segment     = { "mode": "train|flight|bus|taxi", "from": "BRC", "to": "GOA", "depart": 1766500000, "arrive": 1766505000,
+                "price": 5400, "risk": Risk, "label": "Flight BDQ→GOI 17:40" }
+Alternative = { "kind": "stay|reroute|planB|shiftMeetup", "via": "BRC"|null, "segments": [Segment],
+                "arriveEpoch": 1766505000, "extraCost": 6200, "pOnTime": 0.85,
+                "needsConcession": Relaxation|null, "newTargetEpoch": number|null, "score": 0.42,
+                "summary": "Get off at Vadodara (14:50), fly 17:40, reach Goa 19:05" }
+```
+`stay` = keep the current journey (segments may be empty). `extraCost` is relative to the booked journey (≥ 0, refunds ignored).
+
+### 7.3 Proposal (extended)
+New optional fields: `alternatives: Alternative[]` (1–2, best first), `chosenIndex: 0|1|null`,
+`message: { subject, text, travellerSubject, travellerText }`. `type` = kind of `alternatives[0]`.
+For `planB`/`reroute`, `option` stays null in v1.1 (use `alternatives`). Old `planB` proposals with `option` remain valid.
+
+### 7.4 Assessment and LiveView (extended)
+`Assessment.perMember[m]` adds `forecastDelayMin`, `forecastSdMin`, `nextHub` (code|null) and
+`fogAhead: [{ "hub": "BRC", "at": epoch, "fog": 0.85, "source": FogSource }]`.
+`LiveJourney` adds `forecast: { delayMin, sdMin } | null`, `nextHub: string | null`, `fogAhead` (same shape).
+`etaEpoch` and `pMiss` are now based on the **forecast** (delay so far + predicted delay ahead).
+
+### 7.5 Notifications
+Every SNS publish sets attributes `groupId` and `audience` (`"group"` or a memberId).
+Subscriptions use filter policy `{"groupId":["<g>"],"audience":["group","<memberId>"]}` (organiser: `["group","organiser"]`).
+Act-now replans publish twice: group text (`audience=group`) and traveller text (`audience=<member>`).
+Confirm links carry `i=<alternativeIndex>`; `/respond` takes `alternativeIndex` (default 0).
+Applying an accepted proposal uses `alternatives[chosenIndex]`.
+
+### 7.6 Fog source and demo override
+Core functions read env `FOG_MODE` = `live` (default) or `demo`. In `demo`, fog comes from
+`fixtures/fog_scenario.json` (uploaded by the seed script to S3 `data/fog_scenario.json`) → `fogOverride[hubCode]` = list of `{ "fromLocal": "HH:MM", "toLocal": "HH:MM", "fog": 0..1 }`
+(IST, applied every day). In `live`: METAR for the next 2 h where `metarIcao` exists, else Open-Meteo hourly visibility,
+else `fogNightBaseline`. Fog level = clamp((2000 − visibility m) / 1800, 0, 1).
