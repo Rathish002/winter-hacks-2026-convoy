@@ -21,3 +21,5 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-18 | R1+ | forecast_arrival (segment walk, fog at time of passage, capped recovery, correlated sd) | pair mode on request; Rathish chose to hand it over | pair |
 | 2026-12-19 | R1+ | reroute_options + score_alternative (hub ETAs from fogAhead, flight/taxi reroutes, constraint/concession check, Monte Carlo pOnTime, weighted score); fixture flight time fix | pair mode on request; Rathish chose to hand it over | pair |
 | 2026-12-19 | R1+ | reroute timing rules: AIRPORT_LEAD_MIN (ride + 2 h before flight), BOOKING_LEAD_MIN decision deadline per hub + 2 tests | Rathish specified the rules | pair |
+| 2026-12-19 | R1 | dominance_prune (+ used in solve), compute_backups, is_plausible_measurement + test_engine.py (19 tests) | pair mode on 'next'; Rathish reviews | pair |
+| 2026-12-19 | R5+ | make_mock_data: --out/--seed/validate(), hub-airport flights, HYD day bus; seed_data uploads hubs + fog_scenario; simulator rewrite (scenario replay, --trigger-monitor, alternatives); test_mockdata | Rathish reviews | normal |
