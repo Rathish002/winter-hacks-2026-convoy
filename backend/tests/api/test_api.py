@@ -98,7 +98,10 @@ def test_create_group_201_400_and_auth_403(ddb_table):
     assert data["inviteUrl"] == f"https://converge.example.com/g/{gid}?t={token}"
     sns_mock.subscribe.assert_called_once()
     sub_kwargs = sns_mock.subscribe.call_args.kwargs
-    assert json.loads(sub_kwargs["Attributes"]["FilterPolicy"]) == {"groupId": [gid]}
+    assert json.loads(sub_kwargs["Attributes"]["FilterPolicy"]) == {
+        "groupId": [gid],
+        "audience": ["group", "organiser"],
+    }
 
     # 400 validation errors
     bad_payloads = [
@@ -137,7 +140,7 @@ def test_member_validation_agent_merge_and_13th_member_400(ddb_table):
     assert _add_member(gid, token, "Bob", weights={"cost": 50, "time": 50, "comfort": 10})["statusCode"] == 400
     assert _add_member(gid, token, "Bob", freeText="x" * 1501)["statusCode"] == 400
 
-    # Agent capture merge & followUp -> NEEDS_INFO
+    # Agent capture merge & followUp -> NEEDS_INFO (and member email SNS filter policy)
     agent_reply = json.dumps({
         "hard": {"noOvernight": True},
         "soft": {"weights": {"cost": 70, "time": 20, "comfort": 10}},
@@ -147,9 +150,24 @@ def test_member_validation_agent_merge_and_13th_member_400(ddb_table):
     }).encode()
     lam_mock = MagicMock()
     lam_mock.invoke.return_value = {"Payload": io.BytesIO(agent_reply)}
-    with patch.object(members, "lam", lam_mock):
-        r_agent = _add_member(gid, token, "Sana", origin="HYD", noOvernight=False, freeText="no overnight please")
+    sns_member_mock = MagicMock()
+    with patch.object(members, "lam", lam_mock), patch.object(groups, "sns", sns_member_mock):
+        r_agent = app.handler(
+            _ev(
+                "POST",
+                "/groups/{groupId}/members",
+                path_params={"groupId": gid},
+                headers={"x-invite-token": token},
+                body={"name": "Sana", "email": "sana@example.com", "origin": "HYD", "budget": 5000, "noOvernight": False, "freeText": "no overnight please"},
+            ),
+            None,
+        )
     assert r_agent["statusCode"] == 200
+    sns_member_mock.subscribe.assert_called_once()
+    assert json.loads(sns_member_mock.subscribe.call_args.kwargs["Attributes"]["FilterPolicy"]) == {
+        "groupId": [gid],
+        "audience": ["group", "sana"],
+    }
     body = json.loads(r_agent["body"])
     assert body["status"] == "NEEDS_INFO"
     assert body["understood"]["hard"]["noOvernight"] is True
@@ -454,3 +472,115 @@ def test_respond_twice_returns_410_and_confirm_302_location(ddb_table):
         )
         assert r_to["statusCode"] == 410
         assert app.get_item(gid, models.SK.proposal(pid3))["status"] == "EXPIRED"
+
+
+def test_respond_and_confirm_alternative_index(ddb_table):
+    gid, token, _ = _create_group()
+    _add_member(gid, token, "Rohan", origin="DEL")
+
+    live_fixture = json.loads((FIXTURES / "live_act.json").read_text(encoding="utf-8"))
+    prop = dict(live_fixture["pendingProposal"])
+    pid1 = "1797917000"
+    cid1 = "altconfirm11"
+    prop["proposalId"] = pid1
+    prop["confirmId"] = cid1
+    app.put_item(gid, models.SK.proposal(pid1), prop)
+    app.put_item(gid, models.SK.confirm(cid1), {"taskToken": "tok-alt-1", "proposalId": pid1})
+
+    sfn_mock = MagicMock()
+    with patch.object(travel, "sfn", sfn_mock):
+        # Out-of-range index -> 400, proposal remains PENDING
+        r_bad = app.handler(
+            _ev(
+                "POST",
+                "/groups/{groupId}/proposals/{proposalId}/respond",
+                path_params={"groupId": gid, "proposalId": pid1},
+                headers={"X-Invite-Token": token},
+                body={"memberId": "rohan", "accept": True, "alternativeIndex": 2},
+            ),
+            None,
+        )
+        assert r_bad["statusCode"] == 400
+        assert app.get_item(gid, models.SK.proposal(pid1))["status"] == "PENDING"
+
+        # Valid index 1 -> 200, stores chosenIndex=1 and passes alternativeIndex=1
+        r_ok = app.handler(
+            _ev(
+                "POST",
+                "/groups/{groupId}/proposals/{proposalId}/respond",
+                path_params={"groupId": gid, "proposalId": pid1},
+                headers={"X-Invite-Token": token},
+                body={"memberId": "rohan", "accept": True, "alternativeIndex": 1},
+            ),
+            None,
+        )
+        assert r_ok["statusCode"] == 200
+        saved = app.get_item(gid, models.SK.proposal(pid1))
+        assert saved["status"] == "ACCEPTED"
+        assert saved["chosenIndex"] == 1
+        assert json.loads(sfn_mock.send_task_success.call_args.kwargs["output"]) == {
+            "accepted": True,
+            "alternativeIndex": 1,
+        }
+
+    # GET /confirm with i=2 -> 400, then i=1 -> 302 with chosenIndex=1
+    pid2 = "1797917100"
+    cid2 = "altconfirm22"
+    prop2 = dict(live_fixture["pendingProposal"])
+    prop2["proposalId"] = pid2
+    prop2["confirmId"] = cid2
+    app.put_item(gid, models.SK.proposal(pid2), prop2)
+    app.put_item(gid, models.SK.confirm(cid2), {"taskToken": "tok-alt-2", "proposalId": pid2})
+
+    sfn_mock2 = MagicMock()
+    with patch.object(travel, "sfn", sfn_mock2):
+        r_bad_q = app.handler(_ev("GET", "/confirm", query={"g": gid, "c": cid2, "a": "yes", "i": "2"}), None)
+        assert r_bad_q["statusCode"] == 400
+
+        r_ok_q = app.handler(_ev("GET", "/confirm", query={"g": gid, "c": cid2, "a": "yes", "i": "1"}), None)
+        assert r_ok_q["statusCode"] == 302
+        assert r_ok_q["headers"]["Location"] == f"https://converge.example.com/g/{gid}/trip?confirmed=yes"
+        assert app.get_item(gid, models.SK.proposal(pid2))["chosenIndex"] == 1
+        assert json.loads(sfn_mock2.send_task_success.call_args.kwargs["output"]) == {
+            "accepted": True,
+            "alternativeIndex": 1,
+        }
+
+
+def test_live_v1_backward_compatibility(ddb_table):
+    gid, token, _ = _create_group()
+    _add_member(gid, token, "Rohan", origin="DEL")
+    app.put_item(gid, models.SK.journey("rohan"), {
+        "memberId": "rohan", "optionId": "DEL-train-21-4", "origin": "DEL", "mode": "train",
+        "depart": 1797868080, "scheduledArrive": 1797968160, "arrivalPoint": "Madgaon station",
+        "status": "TRAVELLING", "fogLevel": 0.9,
+        "estimator": {"delayMean": 17400, "delayVar": 6656400, "t": 1797912240, "stalenessMin": 38, "cancelled": False},
+    })
+    now = store.now()
+    # v1 Assessment without forecastDelayMin / forecastSdMin / nextHub / fogAhead
+    app.put_item(gid, models.SK.assess(now), {
+        "assessmentId": str(now),
+        "worst": "rohan",
+        "perMember": {"rohan": {"pMiss": 0.66, "etaEpoch": 1797985560}},
+        "estimates": {},
+    })
+    # v1 Proposal without alternatives / chosenIndex
+    app.put_item(gid, models.SK.proposal("1797914490"), {
+        "proposalId": "1797914490",
+        "type": "planB",
+        "member": "rohan",
+        "status": "PENDING",
+        "confirmId": "legacyconf12",
+        "message": {"subject": "Converge: plan change", "text": "Delay alert"},
+        "createdAt": 1797914490,
+    })
+
+    r_live = app.handler(_ev("GET", "/groups/{groupId}/live", path_params={"groupId": gid}, headers={"X-Invite-Token": token}), None)
+    assert r_live["statusCode"] == 200
+    live = json.loads(r_live["body"])
+    j = live["journeys"][0]
+    assert j["forecast"] is None
+    assert j["nextHub"] is None
+    assert j["fogAhead"] == []
+    assert live["pendingProposal"]["alternatives"] is None
+    assert live["pendingProposal"]["chosenIndex"] is None

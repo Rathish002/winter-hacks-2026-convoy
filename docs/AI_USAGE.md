@@ -23,3 +23,6 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-19 | R1+ | reroute timing rules: AIRPORT_LEAD_MIN (ride + 2 h before flight), BOOKING_LEAD_MIN decision deadline per hub + 2 tests | Rathish specified the rules | pair |
 | 2026-12-19 | R1 | dominance_prune (+ used in solve), compute_backups, is_plausible_measurement + test_engine.py (19 tests) | pair mode on 'next'; Rathish reviews | pair |
 | 2026-12-19 | R5+ | make_mock_data: --out/--seed/validate(), hub-airport flights, HYD day bus; seed_data uploads hubs + fog_scenario; simulator rewrite (scenario replay, --trigger-monitor, alternatives); test_mockdata | Rathish reviews | normal |
+| 2026-12-18 | V1+ | FogMode parameter, FOG_MODE env on core monitor Lambdas, RiskFunction S3 read + 60s timeout, samconfig demo=demo | reviewed | normal |
+| 2026-12-18 | V2+ | SNS audience filter policies, alternativeIndex on /respond & /confirm, v1.1 + compat API tests | reviewed | normal |
+| 2026-12-18 | V5+ | Personal traveller banner, 2-option alternative cards, forecast/fog-ahead strip, hub map markers | reviewed, verifies rohan vs arjun views | normal |
