@@ -16,17 +16,18 @@ import validation
 sns = boto3.client("sns")
 
 
-def subscribe_email(email: str | None, group_id: str) -> None:
+def subscribe_email(email: str | None, group_id: str, audience: str = "group") -> None:
     """Subscribe an email address to the group's SNS alert filter if configured."""
     topic = os.environ.get("ALERTS_TOPIC_ARN", "")
     if not email or not topic:
         return
+    audiences = ["group"] if audience == "group" else ["group", audience]
     sns.subscribe(
         TopicArn=topic,
         Protocol="email",
         Endpoint=email,
         ReturnSubscriptionArn=True,
-        Attributes={"FilterPolicy": json.dumps({"groupId": [group_id]})},
+        Attributes={"FilterPolicy": json.dumps({"groupId": [group_id], "audience": audiences})},
     )
 
 
@@ -92,7 +93,7 @@ def create_group(event: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         "createdAt": store.now(),
     }
     app.put_item(group_id, models.SK.META, meta)
-    subscribe_email(organiser_email, group_id)
+    subscribe_email(organiser_email, group_id, audience="organiser")
 
     invite_url = f"{frontend_url}/g/{group_id}?t={invite_token}"
     return app.resp(201, {"groupId": group_id, "inviteToken": invite_token, "inviteUrl": invite_url})
