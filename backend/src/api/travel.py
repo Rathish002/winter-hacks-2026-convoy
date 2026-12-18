@@ -166,6 +166,9 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
                 "confirmId": p.get("confirmId"),
                 "message": p.get("message"),
                 "createdAt": p.get("createdAt", 0),
+                # v1.1 (§7.3): absent on old proposals -> defaults.
+                "alternatives": p.get("alternatives"),
+                "chosenIndex": p.get("chosenIndex"),
             }
             break
 
@@ -191,6 +194,10 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
                 last_signal["status"] = s["status"]
 
         assess_m = per_member.get(mid) or {}
+        # v1.1 (§7.4): forecast fields; absent on old Assessments -> null / [].
+        forecast = None
+        if assess_m.get("forecastDelayMin") is not None:
+            forecast = {"delayMin": assess_m["forecastDelayMin"], "sdMin": assess_m.get("forecastSdMin")}
         journeys.append(
             {
                 "memberId": mid,
@@ -206,6 +213,9 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
                 "pMiss": assess_m.get("pMiss"),
                 "etaEpoch": assess_m.get("etaEpoch"),
                 "lastSignal": last_signal,
+                "forecast": forecast,
+                "nextHub": assess_m.get("nextHub"),
+                "fogAhead": assess_m.get("fogAhead") or [],
             }
         )
 
