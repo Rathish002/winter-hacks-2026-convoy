@@ -233,21 +233,52 @@ def negotiate(members: dict, options: list[dict], mc_runs: int = 400) -> dict:
 
 
 # ----------------------------------------------------------------------------- B3
+MEASUREMENT_NOISE = {"gps": (5 * MIN) ** 2, "official": (10 * MIN) ** 2, "checkin": (15 * MIN) ** 2}   # r, seconds^2
+STATUS_MIN_FOG = {"stuck": 0.8, "crawling": 0.6}     # a check-in status implies at least this much "fog" for predict
+
+
 def kalman_update(state: dict, now: int, measurement: dict | None, fog_level: float) -> dict:
-    """state = {"delayMean": s, "delayVar": s^2, "t": epoch}. Predict: variance grows with
-    elapsed time (faster in fog). Update: blend in a measurement with source-specific noise."""
+    """1-D Kalman filter on one journey's delay (Journey.estimator in CONTRACTS.md §2).
+
+    state:       {"delayMean": s, "delayVar": s^2, "t": epoch, "stalenessMin"?, "cancelled"?}
+    now:         epoch of this update (signal ts, or the monitor's clock when there is no signal)
+    measurement: None (time passes, no news) or {"source": "gps"|"official"|"checkin", "delay": s | None,
+                 "status"?: "moving"|"crawling"|"stuck"}. A measurement with delay None (e.g. a 'stuck' check-in
+                 without a number) only affects the predict step and does not reset staleness.
+    fog_level:   0..1 fog at the journey (Journey.fogLevel).
+
+    Predict: variance grows with elapsed time, faster in fog; the mean drifts up in fog.
+    Update:  blend in the measured delay with gain K = var / (var + r), r from MEASUREMENT_NOISE.
+    Returns a new state; other keys of `state` (e.g. "cancelled") are kept.
+    """
+    m = measurement or {}
+    source, delay = m.get("source"), m.get("delay")
+    if delay is not None and source not in MEASUREMENT_NOISE:
+        raise ValueError(f"unknown measurement source {source!r}")
+
+    fog = min(max(fog_level, 0.0), 1.0)
+    if source == "checkin":
+        fog = max(fog, STATUS_MIN_FOG.get(m.get("status"), 0.0))
+
+    # ---- predict: only for time that has actually passed (late, out-of-order signals don't rewind the clock)
     dt_min = max((now - state["t"]) / MIN, 0)
-    # process noise: std grows ~5 min per sqrt(hour) in clear weather, ~35 min in dense fog
-    q_per_min = ((5 + 33 * fog_level) * MIN) ** 2 / 60
-    drift = 0.15 * fog_level * MIN              # fog tends to add delay over time (s per min)
+    q_per_min = ((5 + 33 * fog) * MIN) ** 2 / 60   # sd grows ~5 min per sqrt(h) when clear, ~38 in dense fog
+    drift = 0.15 * fog * MIN                        # fog tends to add delay over time (seconds per minute)
     mean = state["delayMean"] + drift * dt_min
     var = state["delayVar"] + q_per_min * dt_min
-    if measurement:
-        r = {"gps": (5 * MIN) ** 2, "checkin": (15 * MIN) ** 2, "official": (10 * MIN) ** 2}[measurement["source"]]
+
+    # ---- update: only with a real number
+    if delay is not None:
+        r = MEASUREMENT_NOISE[source]
         k = var / (var + r)
-        mean = mean + k * (measurement["delay"] - mean)
-        var = (1 - k) * var
-    return {"delayMean": mean, "delayVar": var, "t": now, "stalenessMin": 0 if measurement else state.get("stalenessMin", 0) + dt_min}
+        mean += k * (delay - mean)
+        var *= 1 - k
+        staleness = 0.0
+    else:
+        staleness = state.get("stalenessMin", 0) + dt_min
+
+    return {**state, "delayMean": mean, "delayVar": var, "t": max(now, state["t"]),
+            "stalenessMin": round(staleness, 1)}
 
 
 # ----------------------------------------------------------------------------- B4
