@@ -103,33 +103,51 @@ def personal_cost(o: dict, m: dict, w: dict) -> float:
 
 
 # ----------------------------------------------------------------------------- B1 / B2
+DEFAULT_RISK = {"pCancel": 0.01, "mu": 2.0, "sigma": 0.8}   # ~7 min median delay; used if an option has no risk
+
+
 def sample_delay(o: dict, rng: random.Random) -> float:
-    """Seconds of delay. o["risk"] = {"pCancel", "mu", "sigma"} (lognormal on minutes)."""
-    r = o.get("risk") or {"pCancel": 0.01, "mu": 2.0, "sigma": 0.8}
-    if rng.random() < r["pCancel"]:
+    """One random delay for one journey, in SECONDS.
+
+    Delay model (CONTRACTS.md §2 Option.risk): with probability pCancel the journey is cancelled
+    (returned as math.inf, internal only, never serialised); otherwise delay minutes ~ LogNormal(mu, sigma).
+    Missing risk fields fall back to DEFAULT_RISK.
+    """
+    r = {**DEFAULT_RISK, **(o.get("risk") or {})}
+    if rng.random() < r["pCancel"]:          # draw 1: cancelled or not
         return math.inf
-    return rng.lognormvariate(r["mu"], r["sigma"]) * MIN
+    return rng.lognormvariate(r["mu"], r["sigma"]) * MIN   # draw 2: how late (minutes -> seconds)
 
 
 def monte_carlo(plan: dict, target: int, n: int = 2000, seed: int = 7) -> dict:
-    rng = random.Random(seed)
-    on_time = waits = cancels = 0
+    """Simulate the plan n times; return Plan.risk = {pAllByTarget, pAnyCancelled, expectedWaitMin}.
+
+    pAllByTarget:    share of runs where every leg arrives by `target` (a run with a cancellation counts as a miss).
+    pAnyCancelled:   share of runs where at least one leg is cancelled.
+    expectedWaitMin: over runs with no cancellation, the average time members wait for the last arrival;
+                     None if every run had a cancellation. Output is JSON-safe (no inf / NaN).
+    Deterministic: the same plan, target, n and seed always give the same result.
+    """
+    if n <= 0:
+        raise ValueError("monte_carlo needs n >= 1")
+    rng = random.Random(seed)                # private RNG: reproducible, unaffected by other code using `random`
+    legs = list(plan["legs"].values())
+    on_time = cancels = 0
+    total_wait = 0.0                         # seconds, summed over non-cancelled runs
     for _ in range(n):
-        arrivals = []
-        for o in plan["legs"].values():
-            d = sample_delay(o, rng)
-            arrivals.append(o["arrive"] + d)
-        if any(math.isinf(a) for a in arrivals):
+        arrivals = [o["arrive"] + sample_delay(o, rng) for o in legs]
+        last = max(arrivals)
+        if math.isinf(last):                 # any cancelled leg makes the latest arrival infinite
             cancels += 1
             continue
-        last = max(arrivals)
-        on_time += last <= target
-        waits += sum(last - a for a in arrivals) / len(arrivals)
-    ok = n - cancels
+        if last <= target:
+            on_time += 1
+        total_wait += sum(last - a for a in arrivals) / len(arrivals)
+    completed = n - cancels
     return {
-        "pAllByTarget": on_time / n,
-        "pAnyCancelled": cancels / n,
-        "expectedWaitMin": (waits / ok / MIN) if ok else None,
+        "pAllByTarget": round(on_time / n, 3),
+        "pAnyCancelled": round(cancels / n, 3),
+        "expectedWaitMin": round(total_wait / completed / MIN, 1) if completed else None,
     }
 
 
