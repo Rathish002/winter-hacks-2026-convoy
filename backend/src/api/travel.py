@@ -232,12 +232,30 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
     )
 
 
+def _validate_alternative_index(raw_index: Any, proposal: dict[str, Any]) -> int:
+    if raw_index is None:
+        idx = 0
+    elif isinstance(raw_index, bool) or not isinstance(raw_index, int):
+        raise ValueError("alternativeIndex must be an integer")
+    else:
+        idx = raw_index
+
+    alternatives = proposal.get("alternatives")
+    if isinstance(alternatives, list) and len(alternatives) > 0:
+        if idx < 0 or idx >= len(alternatives):
+            raise ValueError("alternativeIndex out of range")
+    elif idx != 0:
+        raise ValueError("alternativeIndex out of range")
+    return idx
+
+
 def answer_proposal(
     group_id: str,
     *,
     accept: bool,
     proposal_id: str | None = None,
     confirm_id: str | None = None,
+    alternative_index: Any = 0,
 ) -> tuple[int, dict[str, Any]]:
     """Shared confirmation handler for /proposals/{proposalId}/respond and /confirm."""
     if confirm_id:
@@ -264,15 +282,29 @@ def answer_proposal(
     if proposal.get("status") != "PENDING" or not proposal.get("confirmId"):
         return 410, {"error": "proposal already answered"}
 
+    try:
+        idx = _validate_alternative_index(alternative_index, proposal)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+
     new_status = "ACCEPTED" if accept else "REJECTED"
     try:
-        store.table().update_item(
-            Key={"PK": store.pk(group_id), "SK": models.SK.proposal(proposal_id)},
-            UpdateExpression="SET #s = :new",
-            ConditionExpression="#s = :pending",
-            ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={":new": new_status, ":pending": "PENDING"},
-        )
+        if accept:
+            store.table().update_item(
+                Key={"PK": store.pk(group_id), "SK": models.SK.proposal(proposal_id)},
+                UpdateExpression="SET #s = :new, chosenIndex = :idx",
+                ConditionExpression="#s = :pending",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":new": new_status, ":pending": "PENDING", ":idx": idx},
+            )
+        else:
+            store.table().update_item(
+                Key={"PK": store.pk(group_id), "SK": models.SK.proposal(proposal_id)},
+                UpdateExpression="SET #s = :new",
+                ConditionExpression="#s = :pending",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":new": new_status, ":pending": "PENDING"},
+            )
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return 410, {"error": "proposal already answered"}
@@ -281,7 +313,10 @@ def answer_proposal(
     task_token = confirm_item["taskToken"]
     try:
         if accept:
-            sfn.send_task_success(taskToken=task_token, output=json.dumps({"accepted": True}))
+            sfn.send_task_success(
+                taskToken=task_token,
+                output=json.dumps({"accepted": True, "alternativeIndex": idx}),
+            )
         else:
             sfn.send_task_failure(taskToken=task_token, error="Rejected", cause="Member rejected the proposal")
     except ClientError as exc:
@@ -315,7 +350,12 @@ def respond_proposal(event: dict[str, Any], group_id: str, proposal_id: str, bod
     if not isinstance(accept, bool):
         return app.err(400, "accept must be a boolean")
 
-    code, payload = answer_proposal(group_id, accept=accept, proposal_id=proposal_id)
+    code, payload = answer_proposal(
+        group_id,
+        accept=accept,
+        proposal_id=proposal_id,
+        alternative_index=body.get("alternativeIndex"),
+    )
     return app.resp(code, payload)
 
 
@@ -337,11 +377,26 @@ def confirm(event: dict[str, Any]) -> dict[str, Any]:
     if not group_id or not confirm_id or action not in ("yes", "no"):
         return _html_410("This confirmation link is invalid or expired.")
 
+    raw_i = q.get("i")
+    alternative_index = 0
+    if raw_i is not None and raw_i != "":
+        try:
+            alternative_index = int(raw_i)
+        except ValueError:
+            return app.err(400, "invalid alternative index")
+
     group = app.get_item(group_id, models.SK.META)
     if not group:
         return _html_410("This confirmation link is invalid or expired.")
 
-    code, _ = answer_proposal(group_id, accept=(action == "yes"), confirm_id=confirm_id)
+    code, payload = answer_proposal(
+        group_id,
+        accept=(action == "yes"),
+        confirm_id=confirm_id,
+        alternative_index=alternative_index,
+    )
+    if code == 400:
+        return app.resp(400, payload)
     if code != 200:
         return _html_410("This link was already used or has expired.")
 
