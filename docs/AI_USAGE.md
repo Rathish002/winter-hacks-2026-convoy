@@ -26,3 +26,4 @@ The rule we followed: Claude scaffolds and reviews; the core logic listed in `.c
 | 2026-12-18 | V1+ | FogMode parameter, FOG_MODE env on core monitor Lambdas, RiskFunction S3 read + 60s timeout, samconfig demo=demo | reviewed | normal |
 | 2026-12-18 | V2+ | SNS audience filter policies, alternativeIndex on /respond & /confirm, v1.1 + compat API tests | reviewed | normal |
 | 2026-12-18 | V5+ | Personal traveller banner, 2-option alternative cards, forecast/fog-ahead strip, hub map markers | reviewed, verifies rohan vs arjun views | normal |
+| 2026-12-19 | R2 | planning_steps.py (load_options, fog mapping, batched Open-Meteo weather_risk, optimize/negotiate PLANSET + fallback explanation), handlers.py re-exports, planning.asl.json fixes, test_planning.py (11) | pair mode on request; Rathish reviews | pair |
