@@ -16,20 +16,6 @@ Parameters:
     Type: Number
     Default: 1800
     Description: How long the monitor waits for the group to confirm a replan before escalating.
-  GitHubRepoUrl:
-    Type: String
-    Default: ""
-    Description: Optional. HTTPS URL of the frontend repo, to create the Amplify Hosting app from IaC.
-  GitHubAccessToken:
-    Type: String
-    Default: ""
-    NoEcho: true
-    Description: Optional. GitHub token for Amplify Hosting. Leave empty to connect the repo in the Amplify console instead.
-
-Conditions:
-  CreateAmplifyApp: !And
-    - !Not [!Equals [!Ref GitHubRepoUrl, ""]]
-    - !Not [!Equals [!Ref GitHubAccessToken, ""]]
 
 Globals:
   Function:
@@ -125,10 +111,12 @@ Resources:
           SCHEDULER_ROLE_ARN: !GetAtt SchedulerRole.Arn
           SCHEDULE_GROUP: !Ref MonitorScheduleGroup
           AGENT_FUNCTION_NAME: !Ref AgentFunction
+          PREPARE_TRAVEL_FUNCTION_NAME: !Ref PrepareTravelFunction
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - StepFunctionsExecutionPolicy: { StateMachineName: !GetAtt PlanningStateMachine.Name }
         - LambdaInvokePolicy: { FunctionName: !Ref AgentFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref PrepareTravelFunction }
         - Statement:
             - Effect: Allow
               Action: [states:SendTaskSuccess, states:SendTaskFailure]
@@ -149,9 +137,11 @@ Resources:
         StartPlanning: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/plan", Method: POST } }
         GetPlans:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/plans", Method: GET } }
         Vote:          { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/votes", Method: POST } }
-        RecordBooking: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/journeys/{memberId}", Method: PUT } }
-        Ping:          { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/journeys/{memberId}/signals", Method: POST } }
-        Confirm:       { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/confirm", Method: GET } }
+        RecordBooking:   { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/journeys/{memberId}", Method: PUT } }
+        Ping:            { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/journeys/{memberId}/signals", Method: POST } }
+        GetLive:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/live", Method: GET } }
+        RespondProposal: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/proposals/{proposalId}/respond", Method: POST } }
+        Confirm:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/confirm", Method: GET } }
 
   # >>> CORE & AGENT FUNCTIONS (Rathish)
   # ---------------------------------------------------------------- Agents (Strands + Bedrock)
@@ -259,9 +249,32 @@ Resources:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
         - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }
+
+  PrepareTravelFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/core/
+      Handler: handlers.prepare_travel
+      Timeout: 60
+      MemorySize: 1024
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }
   # <<< CORE & AGENT FUNCTIONS
 
   # ---------------------------------------------------------------- Orchestration
+  PlanningLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/vendedlogs/states/converge-planning-${StageName}
+      RetentionInDays: 7
+
+  MonitorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/vendedlogs/states/converge-monitor-${StageName}
+      RetentionInDays: 7
+
   PlanningStateMachine:
     Type: AWS::Serverless::StateMachine
     Properties:
@@ -274,6 +287,12 @@ Resources:
         NegotiatorFunctionArn: !GetAtt NegotiatorFunction.Arn
         AgentFunctionArn: !GetAtt AgentFunction.Arn
         TableName: !Ref ConvergeTable
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: true
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt PlanningLogGroup.Arn
       Policies:
         - LambdaInvokePolicy: { FunctionName: !Ref OptionsFunction }
         - LambdaInvokePolicy: { FunctionName: !Ref WeatherRiskFunction }
@@ -281,6 +300,18 @@ Resources:
         - LambdaInvokePolicy: { FunctionName: !Ref NegotiatorFunction }
         - LambdaInvokePolicy: { FunctionName: !Ref AgentFunction }
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: "*"
 
   MonitorStateMachine:
     Type: AWS::Serverless::StateMachine
@@ -297,6 +328,12 @@ Resources:
         AlertsTopicArn: !Ref AlertsTopic
         ScheduleGroup: !Ref MonitorScheduleGroup
         TableName: !Ref ConvergeTable
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: true
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt MonitorLogGroup.Arn
       Policies:
         - LambdaInvokePolicy: { FunctionName: !Ref LockFunction }
         - LambdaInvokePolicy: { FunctionName: !Ref EstimatorFunction }
@@ -310,6 +347,17 @@ Resources:
             - Effect: Allow
               Action: [scheduler:DeleteSchedule]
               Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${MonitorScheduleGroup}/*
+            - Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: "*"
 
   MonitorScheduleGroup:
     Type: AWS::Scheduler::ScheduleGroup
@@ -336,26 +384,6 @@ Resources:
                 Action: states:StartExecution
                 Resource: !Ref MonitorStateMachine
 
-  # ---------------------------------------------------------------- Frontend (optional, from IaC)
-  FrontendApp:
-    Type: AWS::Amplify::App
-    Condition: CreateAmplifyApp
-    Properties:
-      Name: !Sub converge-${StageName}
-      Repository: !Ref GitHubRepoUrl
-      AccessToken: !Ref GitHubAccessToken
-      EnvironmentVariables:
-        - Name: VITE_API_URL
-          Value: !Sub https://${ConvergeApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
-
-  FrontendBranch:
-    Type: AWS::Amplify::Branch
-    Condition: CreateAmplifyApp
-    Properties:
-      AppId: !GetAtt FrontendApp.AppId
-      BranchName: main
-      EnableAutoBuild: true
-
 Outputs:
   ApiUrl:
     Value: !Sub https://${ConvergeApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
@@ -369,6 +397,3 @@ Outputs:
     Value: !Ref PlanningStateMachine
   MonitorStateMachineArn:
     Value: !Ref MonitorStateMachine
-  FrontendUrl:
-    Condition: CreateAmplifyApp
-    Value: !Sub https://main.${FrontendApp.DefaultDomain}
