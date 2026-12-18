@@ -1,10 +1,63 @@
 {
-  "description": "Demo replay: Rohan's Delhi train runs into dense fog. Used by tools/simulator (CLI) and the frontend demo panel (?demo=1).",
-  "member": "rohan",
-  "steps": [
-    { "label": "Train leaves Delhi 40 min late", "signal": { "type": "gps", "delaySec": 2400 }, "expectLevel": "WATCH" },
-    { "label": "Fog: pings stop, Rohan taps 'crawling'", "signal": { "type": "checkin", "status": "crawling" }, "expectLevel": "WATCH" },
-    { "label": "Train reports 3 h 10 min late near Kota", "signal": { "type": "gps", "delaySec": 11400 }, "expectLevel": "HEADS_UP" },
-    { "label": "Official status: running 4 h 50 min late", "signal": { "type": "official", "delaySec": 17400 }, "expectLevel": "ACT" }
-  ]
+ "description": "Demo replay: Rohan's Delhi train runs into dense fog overnight. Used by tools/simulator (CLI), the frontend demo panel (?demo=1) and, when FOG_MODE=demo, as the fog source (fogOverride).",
+ "member": "rohan",
+ "steps": [
+  {
+   "label": "Train leaves Delhi 40 min late",
+   "signal": {
+    "type": "gps",
+    "delaySec": 2400
+   },
+   "expectLevel": "WATCH"
+  },
+  {
+   "label": "Fog: pings stop, Rohan taps 'crawling'",
+   "signal": {
+    "type": "checkin",
+    "status": "crawling"
+   },
+   "expectLevel": "WATCH"
+  },
+  {
+   "label": "Train reports 3 h 10 min late near Kota",
+   "signal": {
+    "type": "gps",
+    "delaySec": 11400
+   },
+   "expectLevel": "HEADS_UP"
+  },
+  {
+   "label": "Official status: running 4 h 50 min late",
+   "signal": {
+    "type": "official",
+    "delaySec": 17400
+   },
+   "expectLevel": "ACT"
+  }
+ ],
+ "fogOverride": {
+  "KOTA": [
+   {
+    "fromLocal": "00:00",
+    "toLocal": "09:30",
+    "fog": 0.95
+   }
+  ],
+  "BRC": [
+   {
+    "fromLocal": "03:00",
+    "toLocal": "09:00",
+    "fog": 0.7
+   }
+  ],
+  "PNVL": [
+   {
+    "fromLocal": "05:00",
+    "toLocal": "07:00",
+    "fog": 0.3
+   }
+  ],
+  "RN": [],
+  "GOA": []
+ }
 }
