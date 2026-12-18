@@ -360,14 +360,18 @@ def test_live_keys_match_fixture_and_signal_validation(ddb_table):
     )
     assert r_chk["statusCode"] == 202
 
-    # Assessment, alert, pending proposal
+    # Assessment (v1.1 shape, §7.4), alert, pending proposal
+    live_fixture = json.loads((FIXTURES / "live_act.json").read_text(encoding="utf-8"))
+    per_member = {
+        j["memberId"]: {"pMiss": j["pMiss"], "etaEpoch": j["etaEpoch"],
+                        "forecastDelayMin": j["forecast"]["delayMin"], "forecastSdMin": j["forecast"]["sdMin"],
+                        "nextHub": j["nextHub"], "fogAhead": j["fogAhead"]}
+        for j in live_fixture["journeys"] if j["memberId"] in ("arjun", "rohan")
+    }
     app.put_item(gid, models.SK.assess(now), {
-        "assessmentId": str(now), "worst": "rohan",
-        "perMember": {"arjun": {"pMiss": 0.03, "etaEpoch": 1797936840}, "rohan": {"pMiss": 0.66, "etaEpoch": 1797985560}},
-        "estimates": {},
+        "assessmentId": str(now), "worst": "rohan", "perMember": per_member, "estimates": {},
     })
     app.put_item(gid, models.SK.ALERT, {"level": "ACT", "sentAt": now})
-    live_fixture = json.loads((FIXTURES / "live_act.json").read_text(encoding="utf-8"))
     prop_fixture = live_fixture["pendingProposal"]
     app.put_item(gid, models.SK.proposal(prop_fixture["proposalId"]), prop_fixture)
 

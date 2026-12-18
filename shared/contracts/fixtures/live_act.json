@@ -27,7 +27,13 @@
    "lastSignal": {
     "type": "gps",
     "ts": 1797914280
-   }
+   },
+   "forecast": {
+    "delayMin": 17,
+    "sdMin": 11
+   },
+   "nextHub": null,
+   "fogAhead": []
   },
   {
    "memberId": "rohan",
@@ -45,13 +51,44 @@
     "stalenessMin": 38,
     "cancelled": false
    },
-   "pMiss": 0.66,
-   "etaEpoch": 1797985560,
+   "pMiss": 0.71,
+   "etaEpoch": 1797987660,
    "lastSignal": {
     "type": "checkin",
     "ts": 1797912240,
     "status": "crawling"
-   }
+   },
+   "forecast": {
+    "delayMin": 325,
+    "sdMin": 48
+   },
+   "nextHub": "BRC",
+   "fogAhead": [
+    {
+     "hub": "KOTA",
+     "at": 1797902493,
+     "fog": 0.95,
+     "source": "demo"
+    },
+    {
+     "hub": "BRC",
+     "at": 1797923510,
+     "fog": 0.7,
+     "source": "demo"
+    },
+    {
+     "hub": "PNVL",
+     "at": 1797947529,
+     "fog": 0.1,
+     "source": "forecast"
+    },
+    {
+     "hub": "RN",
+     "at": 1797965544,
+     "fog": 0.0,
+     "source": "forecast"
+    }
+   ]
   },
   {
    "memberId": "meera",
@@ -74,7 +111,13 @@
    "lastSignal": {
     "type": "gps",
     "ts": 1797914280
-   }
+   },
+   "forecast": {
+    "delayMin": 17,
+    "sdMin": 11
+   },
+   "nextHub": null,
+   "fogAhead": []
   },
   {
    "memberId": "kiran",
@@ -97,7 +140,13 @@
    "lastSignal": {
     "type": "gps",
     "ts": 1797914280
-   }
+   },
+   "forecast": {
+    "delayMin": 17,
+    "sdMin": 11
+   },
+   "nextHub": null,
+   "fogAhead": []
   },
   {
    "memberId": "sana",
@@ -120,7 +169,13 @@
    "lastSignal": {
     "type": "gps",
     "ts": 1797914280
-   }
+   },
+   "forecast": {
+    "delayMin": 17,
+    "sdMin": 11
+   },
+   "nextHub": null,
+   "fogAhead": []
   },
   {
    "memberId": "dev",
@@ -143,42 +198,88 @@
    "lastSignal": {
     "type": "gps",
     "ts": 1797914280
-   }
+   },
+   "forecast": {
+    "delayMin": 17,
+    "sdMin": 11
+   },
+   "nextHub": null,
+   "fogAhead": []
   }
  ],
  "pendingProposal": {
   "proposalId": "1797914490",
-  "type": "planB",
+  "type": "reroute",
   "member": "rohan",
-  "option": {
-   "optionId": "DEL-flight-22-2",
-   "origin": "DEL",
-   "destination": "GOA",
-   "mode": "flight",
-   "depart": 1797943320,
-   "arrive": 1797952680,
-   "departLocal": "2026-12-22T18:12:00+05:30",
-   "arriveLocal": "2026-12-22T20:48:00+05:30",
-   "duration": 9360,
-   "price": 8300,
-   "overnight": false,
-   "arrivalPoint": "GOI/GOX airport",
-   "seatsLeft": 11,
-   "risk": {
-    "mu": 2.6,
-    "sigma": 0.8,
-    "pCancel": 0.01,
-    "fogExposure": 0.9
-   }
-  },
+  "option": null,
   "newTargetEpoch": null,
   "status": "PENDING",
   "confirmId": "9f8e7d6c5b4a",
   "message": {
    "subject": "Converge: plan change for Rohan",
-   "text": "Rohan's train is about 4 h 50 min late (give or take 43 min; last update 38 min ago). Proposed: if Rohan accepts a flight, he takes the 18:12 flight from Delhi and still reaches Goa before the meetup. Everyone else stays as planned."
+   "text": "Rohan's train is forecast to reach Goa about 5 h 25 min late (\u00b1 48 min) because of dense fog ahead. Option 1: he gets off at Vadodara and flies, reaching Goa at 16:50. Option 2: he stays on and the group meets at 07:01. Everyone else stays as planned.",
+   "travellerSubject": "Your train is running late \u2014 choose a plan",
+   "travellerText": "Your train is forecast to be about 5 h 25 min late at Goa. Option 1: get off at Vadodara (12:41) and take the 15:30 flight (\u20b95,400 + taxi, needs your OK to fly). Option 2: stay on; the group will meet at 07:01."
   },
-  "createdAt": 1797914490
+  "createdAt": 1797914490,
+  "alternatives": [
+   {
+    "kind": "reroute",
+    "via": "BRC",
+    "segments": [
+     {
+      "mode": "train",
+      "from": "DEL",
+      "to": "BRC",
+      "depart": 1797868080,
+      "arrive": 1797923510,
+      "price": 0,
+      "risk": {
+       "mu": 5.1,
+       "sigma": 0.9,
+       "pCancel": 0.04,
+       "fogExposure": 0.9
+      },
+      "label": "Stay on train to Vadodara (ETA 12:41)"
+     },
+     {
+      "mode": "flight",
+      "from": "BDQ",
+      "to": "GOA",
+      "depart": 1797933600,
+      "arrive": 1797938400,
+      "price": 5400,
+      "risk": {
+       "mu": 2.9,
+       "sigma": 0.8,
+       "pCancel": 0.02,
+       "fogExposure": 0.5
+      },
+      "label": "Flight Vadodara\u2192Goa 15:30\u201316:50"
+     }
+    ],
+    "arriveEpoch": 1797938400,
+    "extraCost": 5800,
+    "pOnTime": 0.86,
+    "needsConcession": "modes+flight",
+    "newTargetEpoch": null,
+    "score": 0.41,
+    "summary": "Get off at Vadodara (12:41), fly 15:30, reach Goa 16:50"
+   },
+   {
+    "kind": "shiftMeetup",
+    "via": null,
+    "segments": [],
+    "arriveEpoch": 1797987660,
+    "extraCost": 0,
+    "pOnTime": 0.9,
+    "needsConcession": null,
+    "newTargetEpoch": 1797989460,
+    "score": 0.58,
+    "summary": "Stay on the train; the group meets at 07:01 instead"
+   }
+  ],
+  "chosenIndex": null
  },
  "updatedAt": 1797914520
 }

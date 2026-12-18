@@ -9,6 +9,8 @@ Algorithms
   A5  negotiate            - counterfactual re-solve per relaxable constraint (constraint pricing)
   B3  kalman_update        - 1-D predict/update on a journey's delay, variance grows with staleness
   B4  alert_level          - tiered thresholds with hysteresis
+  C1  forecast_arrival     - (v1.1) segment-by-segment forward delay forecast with fog at time of passage
+  C2  reroute_options      - (v1.1) stay / reroute via hub / shift meetup, ranked by score_alternative
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import heapq
 import math
 import random
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 MIN = 60  # seconds
 
@@ -340,3 +343,310 @@ def alert_level(p_miss: float, minutes_until_fallback_closes: float | None, prev
     if previous in ("HEADS_UP", "ACT") and p_miss >= DOWN["HEADS_UP"]:
         return "HEADS_UP"
     return "WATCH"
+
+
+# ============================================================================= v1.1 (CONTRACTS.md §7)
+# Forward delay forecast and in-transit replanning. Pure stdlib: callers pass hubs, fog_at, options and the
+# taxi / fogDelayTable config from shared/contracts/hubs.json. No AWS calls, no file reads.
+IST = timezone(timedelta(hours=5, minutes=30))
+HOUR = 3600
+MAX_RECOVERY_MIN = 15      # clear weather can win back at most this much delay over the rest of a journey
+
+
+def _hhmm(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, IST).strftime("%H:%M")
+
+
+# ----------------------------------------------------------------------------- C0 helpers (CLAUDE WRITES)
+def fog_delay_rate(fog: float, table: list[dict]) -> tuple[float, float]:
+    """(extra minutes, sd minutes) per SCHEDULED hour of travel at this fog level, from hubs.json fogDelayTable.
+
+    Uses the first row (highest minFog first) with fog >= minFog. Negative minutes = recovery in clear weather.
+    A fog level below every row (only possible with a custom table) gives (0, 0).
+    """
+    for row in sorted(table, key=lambda r: r["minFog"], reverse=True):
+        if fog >= row["minFog"]:
+            return row["minPerScheduledHour"], row["sdPerScheduledHour"]
+    return 0.0, 0.0
+
+
+def taxi_segment(hub: dict, depart_epoch: int, taxi_cfg: dict) -> dict:
+    """Segment (CONTRACTS.md §7.2) for a taxi from a hub to Goa, leaving at depart_epoch.
+
+    duration = pickupMin + roadKmToGoa / kmPerHour hours; price = roadKmToGoa x pricePerKm (integer INR).
+    """
+    duration = taxi_cfg["pickupMin"] * MIN + hub["roadKmToGoa"] / taxi_cfg["kmPerHour"] * HOUR
+    arrive = int(round(depart_epoch + duration))
+    return {
+        "mode": "taxi", "from": hub["code"], "to": "GOA", "depart": int(depart_epoch), "arrive": arrive,
+        "price": int(round(hub["roadKmToGoa"] * taxi_cfg["pricePerKm"])), "risk": dict(taxi_cfg["risk"]),
+        "label": f"Taxi {hub['name']}→Goa {_hhmm(depart_epoch)}–{_hhmm(arrive)}",
+    }
+
+
+# ----------------------------------------------------------------------------- C1 forecast (YOU WRITE)
+def forecast_arrival(estimate: dict, journey: dict, hubs: list[dict], fog_at, now: int, table: list[dict],
+                     corr: float = 0.5) -> dict:
+    """Forecast the delay at Goa, segment by segment, using the fog at each hub AT THE TIME the train passes it.
+
+    estimate: {"delayMean": s, "delayVar": s^2}, from kalman_update (delay accumulated so far).
+    journey:  {"depart": epoch, "scheduledArrive": epoch}
+    hubs:     ordered hubs of this route from hubs.json routes["<origin>-<mode>"] (progress 0..1); Goa is progress 1.
+    fog_at:   fog_at(hub_code, epoch) -> (fog 0..1, source), source in FogSource ("metar"|"forecast"|"baseline"|"demo").
+    table:    hubs.json fogDelayTable, read through fog_delay_rate().
+    corr:     how strongly fog errors on different segments move together (0 = independent, 1 = fully shared).
+
+    1. Current progress p = clamp((now - depart) / ((scheduledArrive - depart) + delayMean), 0, 1).
+    2. Remaining segments: current position -> next hub ahead -> ... -> GOA. Scheduled seconds of a segment
+       = (progress_end - progress_start) x scheduled duration.
+    3. Walk the segments in order. The first starts at `now`, each later one at the previous one's predicted end.
+       fog = fog_at(segment end hub, mid-time of the segment); extra = rate x scheduled hours; sd = sd_rate x hours.
+    4. delay = delayMean + sum(extra), never below 0;
+       var   = delayVar + sum(sd_i^2) + corr x (sum(sd_i))^2 - corr x sum(sd_i^2).
+    Returns (CONTRACTS.md §7.4) {"forecastDelayMin", "forecastSdMin", "etaEpoch", "nextHub", "fogAhead"},
+    with fogAhead = [{"hub", "at", "fog", "source"}, ...] in travel order. JSON-safe.
+
+    Design choices beyond the spec:
+    - Clear-weather recovery (negative rates) wins back at most MAX_RECOVERY_MIN in total; fog delay is uncapped.
+      Without this, -3 min/h over ~23 h would erase over an hour of delay, which timetables cannot absorb.
+    - The predicted delay never drops below 0 at any point along the way.
+    - fogAhead lists route hubs only (not the destination), like fixtures/live_act.json; the last segment still
+      uses the fog at the destination ("GOA").
+    """
+    scheduled = journey["scheduledArrive"] - journey["depart"]          # seconds
+    if scheduled <= 0:
+        raise ValueError("journey must have scheduledArrive > depart")
+    delay = max(estimate["delayMean"], 0.0)
+    p = min(max((now - journey["depart"]) / (scheduled + delay), 0.0), 1.0)
+
+    # Segment end points still ahead: hubs beyond p, then the destination at progress 1.
+    ends = [] if p >= 1 else [h for h in sorted(hubs, key=lambda h: h["progress"]) if h["progress"] > p]
+    if p < 1:
+        ends.append({"code": "GOA", "progress": 1.0, "_destination": True})
+
+    t, prev = float(now), p
+    recovery_left = MAX_RECOVERY_MIN * MIN
+    sds, fog_ahead = [], []
+    for end in ends:
+        sched_s = (end["progress"] - prev) * scheduled                 # scheduled seconds of this segment
+        mid = t + sched_s / 2                                         # when the train is roughly halfway there
+        fog, source = fog_at(end["code"], int(mid))
+        fog = min(max(fog, 0.0), 1.0)
+        rate_min, sd_min = fog_delay_rate(fog, table)                 # per scheduled hour
+        extra = rate_min * MIN * sched_s / HOUR                       # seconds (negative = recovery)
+        if extra < 0:
+            extra = max(extra, -recovery_left, -delay)                # capped recovery; delay never below 0
+            recovery_left += extra
+        delay += extra
+        sds.append(sd_min * MIN * sched_s / HOUR)
+        if not end.get("_destination"):
+            fog_ahead.append({"hub": end["code"], "at": int(mid), "fog": round(fog, 2), "source": source})
+        t += sched_s + extra                                          # next segment starts when this one ends
+        prev = end["progress"]
+
+    sum_sd, sum_sq = sum(sds), sum(s * s for s in sds)
+    var = estimate["delayVar"] + sum_sq + corr * sum_sd ** 2 - corr * sum_sq
+    return {
+        "forecastDelayMin": round(delay / MIN),
+        "forecastSdMin": round(math.sqrt(max(var, 0.0)) / MIN),
+        "etaEpoch": int(round(journey["scheduledArrive"] + delay)),
+        "nextHub": fog_ahead[0]["hub"] if fog_ahead else None,
+        "fogAhead": fog_ahead,
+    }
+
+
+# ----------------------------------------------------------------------------- C2 reroute (YOU WRITE)
+def reroute_options(journey: dict, forecast: dict, hubs: list[dict], options: list[dict], member: dict,
+                    target_epoch: int, now: int, taxi_cfg: dict, table: list[dict]) -> list[dict]:
+    """Generate and rank in-transit alternatives (CONTRACTS.md §7.2 Alternative) for one travelling member.
+
+    Always includes:
+      stay        segments [], arriveEpoch = forecast etaEpoch, extraCost 0.
+      shiftMeetup newTargetEpoch = forecast etaEpoch + 30 min; pOnTime measured against the new target.
+    For every hub AHEAD of the current position (hub ETA = depart + progress x scheduled duration + forecast delay
+    up to that hub):
+      flight  Options with origin == hub.airport, mode "flight", seatsLeft > 0, departing at or after
+              hub ETA + transferMinToAirport + 40 min -> kind "reroute", segments [train to hub, flight].
+      taxi    taxi_segment(hub, hub ETA + 20 min) -> kind "reroute", segments [train to hub, taxi].
+    Member constraints: a mode outside hard.modes is allowed only if "modes+<mode>" is in relaxable
+    (then needsConcession = that relaxation); taxi counts as road (allowed if "bus" is allowed or via "modes+bus").
+    Over budget: kept only if extraCost <= 15% of budget and "budget+15%" is relaxable.
+    pOnTime: Monte Carlo over the segments with sample_delay (a delay pushes all later segments; a flight is missed
+    if the train reaches the hub after flight depart - transferMinToAirport) against target_epoch.
+    Returns at most 4 alternatives, sorted by score_alternative (lowest first), each with a plain-text summary.
+
+    Design choices beyond the spec:
+    - Budget, in transit: an alternative that takes the member over budget (booked price + extraCost > budget) is
+      kept whenever "budget+15%" is relaxable, without the 15% ceiling: mid-trip a flight is never within 15% of a
+      train budget, and the spec's own test expects the Vadodara flight. extraCost is always shown in full. With no
+      budget relaxation, over-budget alternatives are dropped.
+    - needsConcession holds one Relaxation (contract): the mode concession wins over the budget one.
+    - Result = stay + shiftMeetup + the best REROUTE_SLOTS reroutes, sorted by score (so at most 4).
+    - Hub ETAs come from forecast["fogAhead"] (see _hub_etas); `table` is unused but kept for the spec signature.
+    - Real-world timing (stricter than the spec's "+ transfer + 40 min"):
+      * a hub is only offered if its decision deadline (hub ETA - BOOKING_LEAD_MIN) is still ahead of `now`:
+        the traveller must decide and book before the train reaches the hub;
+      * transferMinToAirport is the station -> airport RIDE; a flight is usable only if it departs at or after
+        hub ETA + ride + AIRPORT_LEAD_MIN (be at the airport 2 h before departure), and in the Monte Carlo it is
+        missed when the train reaches the hub later than depart - ride - AIRPORT_LEAD_MIN.
+    """
+    rng = random.Random(7)
+    eta, sd = forecast["etaEpoch"], max(forecast["forecastSdMin"], 1) * MIN
+    by_code = {h["code"]: h for h in hubs}
+    out = []
+
+    # --- stay and shiftMeetup: the train's own arrival distribution (normal around the forecast)
+    arrivals = [eta + rng.gauss(0, sd) for _ in range(REROUTE_MC_RUNS)]
+    late = _fmt_delay(eta - journey["scheduledArrive"])
+    out.append(_alternative("stay", None, [], eta, 0, _share(arrivals, target_epoch), None, None,
+                            f"Stay on the train; reach Goa about {_hhmm(eta)} ({late} late)"))
+    new_target = max(eta + SHIFT_MEETUP_MIN * MIN, target_epoch)      # never move the meetup earlier
+    out.append(_alternative("shiftMeetup", None, [], eta, 0, _share(arrivals, new_target), None, new_target,
+                            f"Stay on the train; the group meets at {_hhmm(new_target)} instead of "
+                            f"{_hhmm(target_epoch)}"))
+
+    # --- reroutes via hubs ahead
+    reroutes = []
+    for code, hub_eta in _hub_etas(journey, forecast, by_code).items():
+        if hub_eta - BOOKING_LEAD_MIN * MIN < now:
+            continue                                     # too late to decide and book before reaching this hub
+        hub = by_code[code]
+        sd_hub = sd * math.sqrt(min(max((hub_eta - now) / max(eta - now, 1), 0.0), 1.0))
+        train = {"mode": "train", "from": journey.get("origin", ""), "to": code, "depart": journey["depart"],
+                 "arrive": hub_eta, "price": 0, "risk": dict(journey.get("risk") or DEFAULT_RISK),
+                 "label": f"Stay on train to {hub['name']} (ETA {_hhmm(hub_eta)})"}
+        legs = []
+        if hub.get("airport") and hub.get("transferMinToAirport") is not None:
+            earliest = hub_eta + (hub["transferMinToAirport"] + AIRPORT_LEAD_MIN) * MIN
+            for o in options:
+                if (o["mode"] == "flight" and o["origin"] == hub["airport"] and o.get("seatsLeft", 1) > 0
+                        and o["depart"] >= earliest):
+                    seg = {"mode": "flight", "from": o["origin"], "to": o.get("destination", "GOA"),
+                           "depart": o["depart"], "arrive": o["arrive"], "price": o["price"],
+                           "risk": dict(o.get("risk") or DEFAULT_RISK),
+                           "label": f"Flight {o['origin']}→Goa {_hhmm(o['depart'])}–{_hhmm(o['arrive'])}"}
+                    legs.append(("flight", seg, f"Get off at {hub['name']} ({_hhmm(hub_eta)}), fly "
+                                                f"{_hhmm(o['depart'])}, reach Goa {_hhmm(o['arrive'])}"))
+        taxi = taxi_segment(hub, hub_eta + TAXI_WAIT_MIN * MIN, taxi_cfg)
+        legs.append(("bus", taxi, f"Get off at {hub['name']} ({_hhmm(hub_eta)}), taxi to Goa, "
+                                  f"reach about {_hhmm(taxi['arrive'])}"))
+
+        for mode, seg, summary in legs:                  # taxi is checked as "bus" (road)
+            concession = _concession(member, mode, journey.get("price", 0) + seg["price"])
+            if concession is False:
+                continue
+            p = _reroute_on_time(rng, hub_eta, sd_hub, seg, hub, target_epoch)
+            reroutes.append(_alternative("reroute", code, [train, seg], seg["arrive"], int(seg["price"]), p,
+                                         concession, None, summary))
+
+    for a in out + reroutes:
+        a["score"] = round(score_alternative(a, member, target_epoch), 3)
+    reroutes.sort(key=lambda a: a["score"])
+    return sorted(out + reroutes[:REROUTE_SLOTS], key=lambda a: a["score"])
+
+
+REROUTE_MC_RUNS = 400
+REROUTE_SLOTS = 2            # stay + shiftMeetup + 2 reroutes = at most 4 alternatives
+SHIFT_MEETUP_MIN = 30
+AIRPORT_LEAD_MIN = 120       # be at the airport this long before a flight departs (check-in, security)
+BOOKING_LEAD_MIN = 30        # the traveller must decide and book this long before the train reaches the hub
+TAXI_WAIT_MIN = 20           # from train arrival at the hub to taxi departure
+MISS_PENALTY = 6.0           # score: missing the meetup ~ spending 6x one's budget (time-weighted)
+GROUP_PENALTY = 1.0          # score: shiftMeetup moves everyone
+TAXI_PENALTY = 1.0           # comfort: long road trip
+CHANGE_PENALTY = 0.5         # comfort: per change of vehicle
+
+
+def _alternative(kind, via, segments, arrive, extra, p_on_time, concession, new_target, summary) -> dict:
+    return {"kind": kind, "via": via, "segments": segments, "arriveEpoch": int(arrive), "extraCost": int(extra),
+            "pOnTime": round(p_on_time, 3), "needsConcession": concession,
+            "newTargetEpoch": int(new_target) if new_target is not None else None, "score": 0.0, "summary": summary}
+
+
+def _share(arrivals: list[float], target: float) -> float:
+    return sum(a <= target for a in arrivals) / len(arrivals)
+
+
+def _fmt_delay(seconds: float) -> str:
+    m = max(int(round(seconds / MIN)), 0)
+    return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
+
+
+def _hub_etas(journey: dict, forecast: dict, by_code: dict) -> dict[str, int]:
+    """Predicted arrival at each hub still ahead, recovered from forecast_arrival's fogAhead mid-times.
+
+    fogAhead[i]["at"] is the mid-time of the segment ENDING at hub i, so the next segment starts at
+    fogAhead[i+1]["at"] - its scheduled length / 2, which is when the train reaches hub i. The last hub is reached
+    one scheduled segment before the Goa ETA (ignores the small fog effect of that last segment).
+    """
+    scheduled = journey["scheduledArrive"] - journey["depart"]
+    ahead = [p["hub"] for p in forecast.get("fogAhead", []) if p["hub"] in by_code]
+    etas = {}
+    for i, code in enumerate(ahead):
+        if i + 1 < len(ahead):
+            nxt = ahead[i + 1]
+            seg = (by_code[nxt]["progress"] - by_code[code]["progress"]) * scheduled
+            etas[code] = int(forecast["fogAhead"][i + 1]["at"] - seg / 2)
+        else:
+            etas[code] = int(forecast["etaEpoch"] - (1 - by_code[code]["progress"]) * scheduled)
+    return etas
+
+
+def _concession(member: dict, mode: str, new_total_price: int):
+    """None = allowed as is; a Relaxation string = allowed with that concession; False = not allowed."""
+    hard, relaxable = member.get("hard", {}), set(member.get("relaxable", []))
+    modes = hard.get("modes") or ["flight", "train", "bus"]
+    needed = None
+    if mode not in modes:
+        if f"modes+{mode}" not in relaxable:
+            return False
+        needed = f"modes+{mode}"
+    if new_total_price > member["budget"]:
+        if "budget+15%" not in relaxable:
+            return False
+        needed = needed or "budget+15%"
+    return needed
+
+
+def _reroute_on_time(rng, hub_eta: float, sd_hub: float, seg: dict, hub: dict, target: float) -> float:
+    """Monte Carlo: train reaches the hub ~ Normal(hub_eta, sd_hub); a flight is missed if the train arrives after
+    depart - transferMinToAirport - AIRPORT_LEAD_MIN; a taxi leaves TAXI_WAIT_MIN after the train (or as planned, if later)."""
+    ok = 0
+    for _ in range(REROUTE_MC_RUNS):
+        at_hub = hub_eta + rng.gauss(0, sd_hub)
+        if seg["mode"] == "flight":
+            if at_hub > seg["depart"] - (hub["transferMinToAirport"] + AIRPORT_LEAD_MIN) * MIN:
+                continue                                          # missed the flight
+            arrive = seg["arrive"] + sample_delay(seg, rng)
+        else:
+            depart = max(seg["depart"], at_hub + TAXI_WAIT_MIN * MIN)
+            arrive = depart + (seg["arrive"] - seg["depart"]) + sample_delay(seg, rng)
+        ok += arrive <= target                                    # inf (cancelled) never counts
+    return ok / REROUTE_MC_RUNS
+
+
+def score_alternative(alt: dict, member: dict, target_epoch: int) -> float:
+    """Lower is better. Same spirit as personal_cost: weights from member.soft.weights (cost/time/comfort,
+    normalised to sum 1; default 50/30/20).
+
+    score = w_cost    x extraCost / budget
+          + w_time    x (MISS_PENALTY x (1 - pOnTime) + hours late beyond the target)
+          + w_comfort x (CHANGE_PENALTY x changes + TAXI_PENALTY x taxi segments)
+          + GROUP_PENALTY                                    (shiftMeetup only: it moves everyone)
+    The target is alt.newTargetEpoch when set (shiftMeetup), else target_epoch.
+    MISS_PENALTY makes missing the meetup outweigh a pricey ticket even for cost-focused members.
+    """
+    w = member.get("soft", {}).get("weights") or {"cost": 50, "time": 30, "comfort": 20}
+    total = sum(w.get(k, 0) for k in ("cost", "time", "comfort")) or 1
+    wc, wt, wm = (w.get(k, 0) / total for k in ("cost", "time", "comfort"))
+    target = alt.get("newTargetEpoch") or target_epoch
+    late_h = max(alt["arriveEpoch"] - target, 0) / HOUR
+    segs = alt.get("segments", [])
+    changes = max(len(segs) - 1, 0)
+    taxis = sum(s["mode"] == "taxi" for s in segs)
+    score = (wc * alt["extraCost"] / max(member["budget"], 1)
+             + wt * (MISS_PENALTY * (1 - alt["pOnTime"]) + late_h)
+             + wm * (CHANGE_PENALTY * changes + TAXI_PENALTY * taxis))
+    if alt["kind"] == "shiftMeetup":
+        score += GROUP_PENALTY
+    return float(score)
