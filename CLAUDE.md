@@ -27,3 +27,6 @@
 
 ## Mock data honesty
 Timetables, fares and delays are mocked (`tools/mockdata`); weather is live (Open-Meteo). Say so wherever it matters.
+
+## Guiding Rules
+Always give explanation to any questions asked concisely and in short and excplain in deep only when asked.
