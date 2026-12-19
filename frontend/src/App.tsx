@@ -11,7 +11,7 @@ import { Landing } from "./pages/Landing";
 import { Login } from "./pages/Login";
 import { Plans } from "./pages/Plans";
 import { Preferences } from "./pages/Preferences";
-import { RoomPlaceholder } from "./pages/RoomPlaceholder";
+import { Room } from "./pages/Room";
 import { Trip } from "./pages/Trip";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -54,45 +54,53 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Layout><Landing /></Layout>} />
+      <Route path="/login" element={<Layout><Login /></Layout>} />
+      <Route
+        path="/home"
+        element={
+          <Layout>
+            <RequireAuth>
+              <Home />
+            </RequireAuth>
+          </Layout>
+        }
+      />
+      <Route
+        path="/join/:code"
+        element={
+          <Layout>
+            <RequireAuth>
+              <JoinByCode />
+            </RequireAuth>
+          </Layout>
+        }
+      />
+      <Route
+        path="/room/:groupId"
+        element={
+          <RequireAuth>
+            <Room />
+          </RequireAuth>
+        }
+      />
+      <Route path="/new" element={<Layout><CreateGroup /></Layout>} />
+      <Route path="/g/:groupId" element={<Layout><GroupHome /></Layout>} />
+      <Route path="/g/:groupId/join" element={<Layout><Preferences /></Layout>} />
+      <Route path="/g/:groupId/plans" element={<Layout><Plans /></Layout>} />
+      <Route path="/g/:groupId/trip" element={<Layout><Trip /></Layout>} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
 export function App() {
   return (
     <BrowserRouter>
-      <Layout>
-        <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/login" element={<Login />} />
-          <Route
-            path="/home"
-            element={
-              <RequireAuth>
-                <Home />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/join/:code"
-            element={
-              <RequireAuth>
-                <JoinByCode />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/room/:groupId"
-            element={
-              <RequireAuth>
-                <RoomPlaceholder />
-              </RequireAuth>
-            }
-          />
-          <Route path="/new" element={<CreateGroup />} />
-          <Route path="/g/:groupId" element={<GroupHome />} />
-          <Route path="/g/:groupId/join" element={<Preferences />} />
-          <Route path="/g/:groupId/plans" element={<Plans />} />
-          <Route path="/g/:groupId/trip" element={<Trip />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Layout>
+      <AppRoutes />
     </BrowserRouter>
   );
 }
