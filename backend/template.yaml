@@ -206,7 +206,7 @@ Resources:
       Environment:
         Variables:
           MODEL_ID: !Ref BedrockModelId
-          MAX_AGENT_CALLS_PER_GROUP: "60"
+          MAX_AGENT_CALLS_PER_GROUP: "200"     # v2 chat: ~8 interview + several chat calls per member (Nova Lite, cents)
           # interview starts planning; read from SSM because PlanningStateMachine already references this function
           PLANNING_SM_ARN_PARAM: !Sub /converge/${StageName}/planning-sm-arn
       Policies:
