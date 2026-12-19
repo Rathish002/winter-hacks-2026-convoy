@@ -388,13 +388,16 @@ def test_fog_scenario_replay_overnight(fog_data, story_times):
 
 
 def test_fog_scenario_replay_burst(fog_data):
-    """The simulator / demo panel sends the steps seconds apart, a day before the mock train leaves. The Kalman filter
-    trusts a burst of readings less than readings hours apart, so the same story needs a tighter meetup (3 h)."""
+    """The simulator / demo panel sends the steps seconds apart, a day before the mock train leaves. In FOG_MODE=demo
+    each signal counts as >= 15 min after the previous one (DEMO_SIGNAL_GAP_SEC), so an official reading still moves
+    the estimate (live E2E: without it, "290 min late" moved 121 +- 4 only to 144 and the story stuck at HEADS_UP).
+    Demo meetup 4 h after his arrival (simulator DEFAULT_SLACK_H); 4.5 h gives the same levels."""
     j, clock = fog_data
-    set_target(j["scheduledArrive"] + 3 * 3600)
     others_arrived()
     b = j["depart"] - 86400
+    set_target(j["scheduledArrive"] + 4 * 3600)
     assert replay(clock, [b, b + 40, b + 80, b + 120]) == ["WATCH", "WATCH", "HEADS_UP", "ACT"]
+    assert travel_steps.DEMO_SIGNAL_GAP_SEC == 15 * 60
 
 
 def alert(p_miss, worst="rohan", closes=None):
@@ -688,3 +691,25 @@ def test_monitor_asl_structure():
                                                     "Next": "CheckArrival"}
     assert states["MarkComplete"]["Parameters"]["ExpressionAttributeValues"][":s"] == {"S": "ARRIVED"}
     assert "Catch" in states["ApplyPlan"]
+
+
+def test_demo_signal_gap_lets_an_official_reading_move_a_confident_estimate():
+    """Live E2E: 121 +- 4 min estimate, official 290 min a few seconds later. Live mode (no gap) barely moves;
+    demo mode treats it as one monitor interval later in fog and follows the official reading."""
+    st = {"delayMean": 121 * 60, "delayVar": (4 * 60) ** 2, "t": 1000}
+    sig = [{"type": "official", "source": "official", "ts": 1005, "delaySec": 290 * 60}]
+    live, _ = travel_steps.apply_signals(st, sig, fog=0.95, gate=False)
+    demo, _ = travel_steps.apply_signals(st, sig, fog=0.95, gate=False, min_gap=travel_steps.DEMO_SIGNAL_GAP_SEC)
+    assert live["delayMean"] < 150 * 60 < 240 * 60 < demo["delayMean"] < 290 * 60
+    assert demo["t"] == live["t"] == 1005                                   # the stored clock is the real one
+
+
+def test_pick_alternatives_keeps_a_costly_rescue():
+    """Live E2E numbers: the Vadodara flight takes Rohan from 23% to 99% on time but costs Rs 5,240 on a Rs 3,000
+    budget, so its score beats stay by only 0.043 (< PROPOSE_MARGIN). It must still be proposed."""
+    alt = lambda kind, via, score, p: {"kind": kind, "via": via, "score": score, "pOnTime": p}  # noqa: E731
+    alts = [alt("reroute", "BRC", 1.156, 0.993), alt("stay", None, 1.199, 0.225), alt("shiftMeetup", None, 1.522, 0.565)]
+    picked = travel_steps.pick_alternatives(alts)
+    assert [a["kind"] for a in picked] == ["reroute", "shiftMeetup"]          # +0.77 and +0.34 on-time
+    small = [alt("reroute", "BRC", 1.18, 0.40), alt("stay", None, 1.199, 0.225)]
+    assert travel_steps.pick_alternatives(small) == []                      # +0.175 and < margin: just alert

@@ -7,7 +7,7 @@ The stack must run with FOG_MODE=demo for the scripted fog (fogOverride in fog_s
 Usage:
   python tools/simulator/simulate_fog.py --api URL --group ID --token T [--member rohan]
          [--auto] [--trigger-monitor --stack converge-demo [--region ap-south-1]]
-         [--demo-setup [--slack-h 3] [--reset] [--yes]]
+         [--demo-setup [--slack-h 4] [--reset] [--others-arrived] [--yes]]
 
   --trigger-monitor  after each step, start a MonitorStateMachine execution (ARN from the stack outputs), wait for it
                      (or, on ACT, until the proposal is waiting for the traveller's answer) and compare the /live
@@ -15,10 +15,13 @@ Usage:
   --demo-setup       before the replay: check the stack runs FOG_MODE=demo, show where the scripted fog meets the
                      traveller's train, and set the meetup target to <scheduled arrival + slack-h> (DEMO SETTING,
                      written straight to DynamoDB). Why: the alert level depends on how much slack the traveller has.
-                     The replay sends its 4 signals seconds apart, which the Kalman filter trusts less than signals
-                     hours apart; with 3 h slack the night train (DEL-train-21-4, the 'safest' plan) gives
-                     WATCH, WATCH, HEADS_UP, ACT (calibrated in backend/tests/core/test_travel.py). The 'safest'
-                     plan's own ~10 h slack absorbs the delay and the story never leaves WATCH.
+                     The replay sends its 4 signals seconds apart; in FOG_MODE=demo the estimator counts each as
+                     >= 15 min after the previous one (one monitor interval), so the filter's uncertainty grows as it
+                     would in real time. With 4 h slack the night train ('safest' plan) gives WATCH, WATCH, HEADS_UP,
+                     ACT (calibrated in backend/tests/core/test_travel.py). The night train lands hours before the
+                     others, so with an honest meetup it has ~9 h slack and the story never leaves WATCH.
+  --others-arrived   with --demo-setup: members who would land after the demo meetup are checked in as `arrived`
+                     through the API (DEMO SETTING: "the other five are already in Goa").
   --reset            with --demo-setup: delete this group's previous replay data (traveller's signals, ALERT,
                      ASSESS, PROPOSAL, CONFIRM items), reset the traveller's estimate and stop this group's monitor
                      runs still waiting for an answer, so the story starts fresh. Asks for confirmation unless --yes.
@@ -38,7 +41,8 @@ REPO = Path(__file__).resolve().parents[2]
 SCENARIO = REPO / "shared" / "contracts" / "fixtures" / "fog_scenario.json"
 HUBS = REPO / "shared" / "contracts" / "hubs.json"
 IST = timezone(timedelta(hours=5, minutes=30))
-DEFAULT_SLACK_H = 3.0
+DEFAULT_SLACK_H = 4.0   # calibrated: 4-4.5 h gives WATCH, WATCH, HEADS_UP, ACT (test_travel burst replay)
+OTHERS_MARGIN_H = 2.0   # everyone else must be in Goa this long before the demo meetup
 RESET_PREFIXES = ("ALERT", "ASSESS#", "PROPOSAL#", "CONFIRM#")
 
 
@@ -85,6 +89,31 @@ def fog_along_route(journey: dict, hubs_doc: dict, override: dict) -> list[dict]
 
 def demo_target(journey: dict, slack_h: float) -> int:
     return int(journey["scheduledArrive"] + slack_h * 3600)
+
+
+def late_others(target: int, others_arrive: dict) -> list[str]:
+    """Members (other than the traveller) who would NOT reach Goa OTHERS_MARGIN_H before the demo meetup.
+    Any such member becomes the 'worst' at step 1 and hijacks the story (seen in the first E2E run: Sana)."""
+    return sorted(m for m, a in others_arrive.items() if a + OTHERS_MARGIN_H * 3600 > target)
+
+
+def demo_fit(traveller_leg: dict, hubs_doc: dict, override: dict) -> bool:
+    """True when the traveller's route passes scripted fog (>= 0.5). `traveller_leg` is an Option (depart/arrive)
+    or a Journey (depart/scheduledArrive)."""
+    j = {**traveller_leg, "scheduledArrive": traveller_leg.get("scheduledArrive", traveller_leg.get("arrive"))}
+    route = fog_along_route(j, hubs_doc, override)
+    return bool(route) and max(r["fog"] for r in route) >= 0.5
+
+
+def mark_arrived(api: str, group: str, token: str, members: list[str]) -> list[str]:
+    """DEMO SETTING: check these members in as `arrived` through the real API (POST .../signals type=arrived ->
+    journey ARRIVED -> pMiss 0), so the fogged traveller is the only one still on the way."""
+    done = []
+    for m in members:
+        status, _ = call(api, f"/groups/{group}/journeys/{m}/signals", token, {"type": "arrived"})
+        if status == 202:
+            done.append(m)
+    return done
 
 
 # ------------------------------------------------------------------ AWS side
@@ -147,8 +176,11 @@ def demo_setup(table, group_id: str, member: str, slack_h: float, reset: bool = 
     target = demo_target(journey, slack_h)
     table.update_item(Key={"PK": pk, "SK": "META"}, UpdateExpression="SET meetupTargetEpoch = :t",
                       ExpressionAttributeValues={":t": target})
+    journeys = table.query(KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("JOURNEY#"))["Items"]
+    others = {i["memberId"]: int(i["scheduledArrive"]) for i in journeys
+              if i.get("memberId") not in (None, member) and i.get("scheduledArrive") is not None}
     return {"journey": journey, "oldTarget": int(meta.get("meetupTargetEpoch") or 0), "newTarget": target,
-            "deleted": deleted}
+            "deleted": deleted, "lateOthers": late_others(target, others)}
 
 
 def monitor_runner(stack, region, api, group, token):
@@ -192,6 +224,8 @@ def main(argv=None):
     ap.add_argument("--demo-setup", action="store_true")
     ap.add_argument("--slack-h", type=float, default=DEFAULT_SLACK_H)
     ap.add_argument("--reset", action="store_true")
+    ap.add_argument("--others-arrived", action="store_true",
+                    help="DEMO SETTING: check in members who would arrive after the meetup as arrived (via the API)")
     ap.add_argument("--yes", action="store_true")
     args = ap.parse_args(argv)
     if (args.trigger_monitor or args.demo_setup) and not args.stack:
@@ -227,6 +261,12 @@ def main(argv=None):
             print("  WARNING: this route has no hubs in hubs.json -> no fog-ahead forecast; levels may stay low.")
         elif max(r["fog"] for r in route) < 0.5:
             print("  WARNING: the scripted fog misses this train; lock the 'safest' plan (night train) for the story.")
+        if rep["lateOthers"] and args.others_arrived:
+            done = mark_arrived(args.api, args.group, args.token, rep["lateOthers"])
+            print(f"  DEMO SETTING: {', '.join(done)} checked in as arrived in Goa; {member} is the last one travelling.")
+        elif rep["lateOthers"]:
+            print(f"  WARNING: {', '.join(rep['lateOthers'])} reach Goa after (or <{OTHERS_MARGIN_H:g} h before) this meetup, "
+                  f"so they, not {member}, become the worst member. Add --others-arrived to check them in as arrived.")
         print(f"  meetup target {ist(rep['oldTarget']) if rep['oldTarget'] else '-'}  ->  {ist(rep['newTarget'])} "
               f"(arrival + {args.slack_h:g} h, DEMO SETTING)"
               + (f"; cleared {rep['deleted']} old replay items" if args.reset else ""))
