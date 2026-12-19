@@ -3,12 +3,16 @@ import type {
   CreateGroupResponse,
   CreateRoomRequest,
   CreateRoomResponse,
+  FinalizeResponse,
   GetGroupResponse,
+  GetMessagesResponse,
   GetPlansResponse,
   JoinRoomRequest,
   JoinRoomResponse,
   LiveView,
   MyRoomsResponse,
+  PostMessageRequest,
+  PostMessageResponse,
   RecordBookingRequest,
   RespondRequest,
   RoomView,
@@ -25,12 +29,15 @@ import { ApiError } from "./errors";
 import {
   mockCreateGroup,
   mockCreateRoom,
+  mockFinalizeRoom,
   mockGetGroup,
   mockGetLive,
+  mockGetMessages,
   mockGetMyRooms,
   mockGetPlans,
   mockGetRoom,
   mockJoinRoom,
+  mockPostMessage,
   mockRecordBooking,
   mockRespondProposal,
   mockSendSignal,
@@ -82,6 +89,11 @@ async function request<T>(
     const session = getSession(options.groupId);
     if (session?.token) {
       headers["X-Invite-Token"] = session.token;
+    } else {
+      const idToken = await getIdToken();
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
     }
   }
 
@@ -260,5 +272,45 @@ export function getRoom(groupId: string): Promise<RoomView> {
   return request<RoomView>(`/rooms/${groupId}`, {
     method: "GET",
     auth: "cognito",
+  });
+}
+
+export function getMessages(
+  groupId: string,
+  channel: "group" | "private",
+  since?: string
+): Promise<GetMessagesResponse> {
+  if (USE_MOCKS) {
+    return mockGetMessages(groupId, channel, since);
+  }
+  const qs = new URLSearchParams({ channel });
+  if (since) {
+    qs.set("since", since);
+  }
+  return request<GetMessagesResponse>(`/rooms/${groupId}/messages?${qs.toString()}`, {
+    method: "GET",
+    auth: "cognito",
+  });
+}
+
+export function postMessage(groupId: string, req: PostMessageRequest): Promise<PostMessageResponse> {
+  if (USE_MOCKS) {
+    return mockPostMessage(groupId, req);
+  }
+  return request<PostMessageResponse>(`/rooms/${groupId}/messages`, {
+    method: "POST",
+    auth: "cognito",
+    body: req,
+  });
+}
+
+export function finalizeRoom(groupId: string): Promise<FinalizeResponse> {
+  if (USE_MOCKS) {
+    return mockFinalizeRoom(groupId);
+  }
+  return request<FinalizeResponse>(`/rooms/${groupId}/finalize`, {
+    method: "POST",
+    auth: "cognito",
+    body: {},
   });
 }
