@@ -163,6 +163,7 @@ Resources:
           MAX_AGENT_CALLS_PER_GROUP: "60"
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
+        - S3ReadPolicy: { BucketName: !Ref DataBucket }      # compose_alert: station names from data/hubs.json
         - Statement:
             - Effect: Allow
               Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream, bedrock:Converse, bedrock:ConverseStream]
