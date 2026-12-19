@@ -193,6 +193,9 @@ Resources:
         JoinRoom:        { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/join", Method: POST, Auth: { Authorizer: CognitoAuth } } }
         MyRooms:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/me/rooms", Method: GET, Auth: { Authorizer: CognitoAuth } } }
         GetRoom:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/{groupId}", Method: GET, Auth: { Authorizer: CognitoAuth } } }
+        GetMessages:     { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/{groupId}/messages", Method: GET, Auth: { Authorizer: CognitoAuth } } }
+        PostMessage:     { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/{groupId}/messages", Method: POST, Auth: { Authorizer: CognitoAuth } } }
+        FinalizeRoom:    { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/{groupId}/finalize", Method: POST, Auth: { Authorizer: CognitoAuth } } }
 
   # >>> CORE & AGENT FUNCTIONS (Rathish)
   # ---------------------------------------------------------------- Agents (Strands + Bedrock)
