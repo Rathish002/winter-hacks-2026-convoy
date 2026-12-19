@@ -1,4 +1,4 @@
-"""Converge contracts v1.1 (Python mirror of shared/contracts/CONTRACTS.md).
+"""Converge contracts v2 (Python mirror of shared/contracts/CONTRACTS.md).
 Shipped to every Lambda through the CommonLayer. Do not edit without a contracts/* PR."""
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ CityCode = Literal["DEL", "CCU", "BOM", "BLR", "HYD", "MAA"]
 Mode = Literal["flight", "train", "bus"]
 Relaxation = Literal["noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train"]
 GroupStatus = Literal["COLLECTING", "PLANNING", "PLANS_READY", "STALE_PLANS", "PLANNING_FAILED", "LOCKED", "TRAVELLING", "ARRIVED"]
-MemberStatus = Literal["SUBMITTED", "NEEDS_INFO"]
+MemberStatus = Literal["SUBMITTED", "NEEDS_INFO", "INTERVIEWING"]   # INTERVIEWING: v2 rooms only
 PlanLabel = Literal["tightest", "cheapest", "safest", "fairest"]
 JourneyStatus = Literal["PLANNED", "BOOKED", "TRAVELLING", "REPLANNED", "ARRIVED", "CANCELLED"]
 SignalType = Literal["gps", "checkin", "official", "arrived", "cancelled"]
@@ -248,3 +248,105 @@ def fog_level_from_visibility(visibility_m: float) -> float:
 
 
 TTL_DAYS = {"RUN": 14, "PLANSET": 30, "SIGNAL": 3, "ASSESS": 7, "PROPOSAL": 7, "CONFIRM": 2}
+
+
+# ---------------------------------------------------------------- v2 rooms, login and chat (CONTRACTS.md §8)
+ChatPhase = Literal["INTERVIEW", "GROUP_CHAT", "FINALIZING", "LOCKED"]
+MessageKind = Literal["text", "welcome", "question", "summary", "suggestion", "finalize", "system"]
+Stance = Literal["OK", "NOT_OK", "UNKNOWN"]
+InterviewSlot = Literal["origin", "modes", "budget", "availability", "noOvernight", "weights", "relaxable"]
+
+CHAT_PHASES = ("INTERVIEW", "GROUP_CHAT", "FINALIZING", "LOCKED")
+MESSAGE_KINDS = ("text", "welcome", "question", "summary", "suggestion", "finalize", "system")
+STANCES = ("OK", "NOT_OK", "UNKNOWN")
+MANDATORY_SLOTS = ("origin", "modes", "budget", "availability", "noOvernight")   # asked in this order
+OPTIONAL_SLOTS = ("weights", "relaxable")
+ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+ROOM_CODE_LENGTH = 6
+CHAT_TEXT_MAX = 1000
+TRIP_DAYS_MAX = 10
+AGENT_AUTHOR = "agent"
+CHAT_PHASE_TRANSITIONS = {
+    "INTERVIEW": {"GROUP_CHAT"},
+    "GROUP_CHAT": {"FINALIZING"},
+    "FINALIZING": {"GROUP_CHAT", "LOCKED"},
+    "LOCKED": set(),
+}
+TTL_DAYS["MSG"] = 14
+
+
+class CurrentProposal(TypedDict):
+    planSetId: str
+    choice: str           # PlanLabel | "offer:<i>"
+
+
+class ChatMessage(TypedDict):
+    msgId: str            # "<epoch ms 13 digits>-<rand4>"
+    ts: int               # epoch seconds
+    channel: str          # "group" | "private:<memberId>"
+    author: str           # memberId | "agent"
+    kind: MessageKind
+    text: str
+    data: Optional[dict]  # per-kind shapes: CONTRACTS.md §8.5
+
+
+class InterviewState(TypedDict):
+    slots: dict           # origin, modes, budget, earliestDepart, latestArrive, noOvernight, weights, relaxable (all optional)
+    missing: list[InterviewSlot]
+    done: bool
+    turns: int
+    lastAnsweredMsgId: Optional[str]
+
+
+class StanceItem(TypedDict):
+    stance: Stance
+    proposal: CurrentProposal
+    reason: str
+    at: int
+
+
+class FinalizeItem(TypedDict):
+    at: int
+    proposal: CurrentProposal
+
+
+def pk_room_code(code: str) -> str:
+    return f"ROOMCODE#{code.upper()}"
+
+
+def pk_user(sub: str) -> str:
+    return f"USER#{sub}"
+
+
+def sk_user_room(group_id: str) -> str:
+    return f"ROOM#{group_id}"
+
+
+def sk_msg(msg_id: str) -> str:
+    return f"MSG#{msg_id}"
+
+
+def sk_interview(member_id: str) -> str:
+    return f"INTERVIEW#{member_id}"
+
+
+def sk_stance(member_id: str) -> str:
+    return f"STANCE#{member_id}"
+
+
+def sk_finalize(member_id: str) -> str:
+    return f"FINALIZE#{member_id}"
+
+
+def private_channel(member_id: str) -> str:
+    return f"private:{member_id}"
+
+
+def new_msg_id(epoch_ms: int, rand4: str) -> str:
+    """msgId sorts by time: 13-digit zero-padded epoch ms + '-' + 4 hex chars."""
+    return f"{int(epoch_ms):013d}-{rand4}"
+
+
+def is_room_code(code: str) -> bool:
+    return (isinstance(code, str) and len(code) == ROOM_CODE_LENGTH
+            and all(c in ROOM_CODE_ALPHABET for c in code.upper()))
