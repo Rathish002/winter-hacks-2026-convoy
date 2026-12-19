@@ -199,3 +199,9 @@ Wanted: the percentage is computed at the moment from real prices and each membe
 - Remaining limit: the same email in TWO groups gets a cross-product filter (groupId [g1,g2] x audience [..]), so it
   could receive another group's organiser/member-id messages. Proper fix: one combined attribute
   `target = "<groupId>:<audience>"` (contracts/* change touching the publishers).
+
+## 11. Frontend dependency vulnerabilities (Vimal: `frontend/package.json`)
+- `npm audit` (19 Dec): esbuild <= 0.24.2 via vite (moderate: any website can read the dev server's responses) and
+  react-router 6.x (high: open redirect / ReDoS advisories); 4 total incl. 1 critical.
+- Fix needs major upgrades (`vite@8`, `react-router-dom@7`) -> breaking; do it on a branch with `npm run build` + a click
+  through, before the public Amplify deploy. Do NOT run `npm audit fix --force` right before the freeze.
