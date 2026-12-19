@@ -94,8 +94,22 @@
         "ExpressionAttributeValues": { ":s": { "S": "PLANS_READY" }, ":p": { "S.$": "$.planSetId" } }
       },
       "ResultPath": null,
-      "End": true
+      "Next": "NotifyRoom"
     },
+    "NotifyRoom": {
+      "Type": "Task",
+      "Comment": "v2 rooms (R7): async-invoke the agent so it posts the plan / private suggestions in the chat. A v1 group (no chatPhase) is a no-op in the agent. Fire-and-forget: a failure here never fails planning.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AgentFunctionArn}",
+        "InvocationType": "Event",
+        "Payload": { "mode": "plans_ready", "groupId.$": "$.groupId", "planSetId.$": "$.planSetId" }
+      },
+      "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.notifyError", "Next": "PlansReady" }],
+      "Next": "PlansReady"
+    },
+    "PlansReady": { "Type": "Succeed" },
     "MarkFailed": {
       "Type": "Task",
       "Resource": "arn:aws:states:::dynamodb:updateItem",
@@ -110,6 +124,19 @@
         "ExpressionAttributeValues": { ":s": { "S": "PLANNING_FAILED" }, ":e": { "S.$": "States.Format('{}: {}', $.error.Error, $.error.Cause)" } }
       },
       "ResultPath": null,
+      "Next": "NotifyRoomFailed"
+    },
+    "NotifyRoomFailed": {
+      "Type": "Task",
+      "Comment": "v2 rooms (R7): planSetId null tells the agent planning failed, so the chat doesn't wait forever.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AgentFunctionArn}",
+        "InvocationType": "Event",
+        "Payload": { "mode": "plans_ready", "groupId.$": "$.groupId", "planSetId": null }
+      },
+      "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.notifyError", "Next": "PlanningFailed" }],
       "Next": "PlanningFailed"
     },
     "PlanningFailed": { "Type": "Fail", "Error": "PlanningFailed", "Cause": "See lastError on the group record." }

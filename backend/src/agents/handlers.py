@@ -4,15 +4,19 @@ Bedrock, three modes, each with a deterministic fallback so an LLM outage or a b
   mediate       (A5) plain-language explanation of the plans and concessions                  (mediate.py)
   compose_alert (B4) group + traveller alert texts for a heads-up or an act-now replan        (compose.py)
   interview     (R6, v2 rooms) private chat -> Member; opens the group chat + starts planning (interview.py)
+  plans_ready   (R7) post the plan to the room, or private suggestions when no plan fits       (chat_turn.py)
+  chat_turn     (R7) stance / changed constraint / suggestion answer -> re-plan, adopt, FINALIZE (chat_turn.py)
 Prompts: prompts.py. Cost cap, injection guard, grounded-number check: guard.py. Bedrock wiring: llm.py.
 The LLM never computes a plan (AGENTS.md rule 3): it only reads facts the engine produced and words them.
 """
 from capture import capture
+from chat_turn import chat_turn, plans_ready
 from compose import compose_alert
 from interview import interview
 from mediate import mediate
 
-MODES = {"capture": capture, "mediate": mediate, "compose_alert": compose_alert, "interview": interview}
+MODES = {"capture": capture, "mediate": mediate, "compose_alert": compose_alert, "interview": interview,
+         "plans_ready": plans_ready, "chat_turn": chat_turn}
 
 
 def handler(event, _ctx):
