@@ -2,11 +2,14 @@ import {
   MODES,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  type ChatMessage,
   type CreateGroupRequest,
   type CreateGroupResponse,
   type CreateRoomRequest,
   type CreateRoomResponse,
+  type FinalizeResponse,
   type GetGroupResponse,
+  type GetMessagesResponse,
   type GetPlansResponse,
   type GroupView,
   type JoinRoomRequest,
@@ -15,6 +18,8 @@ import {
   type MemberSummary,
   type MyRoomsResponse,
   type PlanSet,
+  type PostMessageRequest,
+  type PostMessageResponse,
   type RecordBookingRequest,
   type RespondRequest,
   type RoomView,
@@ -28,6 +33,7 @@ import {
 import groupFixture from "@contracts/fixtures/group.json";
 import liveActFixture from "@contracts/fixtures/live_act.json";
 import liveWatchFixture from "@contracts/fixtures/live_watch.json";
+import messagesFixture from "@contracts/fixtures/messages.json";
 import plansInfeasibleFixture from "@contracts/fixtures/plans_infeasible.json";
 import plansReadyFixture from "@contracts/fixtures/plans_ready.json";
 import roomFixture from "@contracts/fixtures/room.json";
@@ -39,6 +45,19 @@ declare global {
       setLive: (mode: "watch" | "act") => void;
     };
   }
+}
+
+let mockMsgSeq = 0;
+let lastMockMs = 0;
+
+function nextMockMsgId(): { msgId: string; ts: number } {
+  const nowMs = Date.now();
+  lastMockMs = Math.max(nowMs, lastMockMs + 1);
+  const rand4 = ((mockMsgSeq += 1) & 0xffff).toString(16).padStart(4, "0");
+  return {
+    msgId: `${String(lastMockMs).padStart(13, "0")}-${rand4}`,
+    ts: Math.floor(lastMockMs / 1000),
+  };
 }
 
 function clone<T>(value: T): T {
@@ -77,11 +96,16 @@ interface MockState {
   planTimer: number | null;
   rooms: Map<string, RoomView>;
   codeToGroup: Map<string, string>;
+  roomMessages: Map<string, ChatMessage[]>;
+  interviewStage: Map<string, number>;
 }
 
 const seededRoom = clone(roomFixture as RoomView);
 const initialRooms = new Map<string, RoomView>([[seededRoom.group.groupId, seededRoom]]);
 const initialCodes = new Map<string, string>([[seededRoom.roomCode, seededRoom.group.groupId]]);
+const initialMessages = new Map<string, ChatMessage[]>([
+  [seededRoom.group.groupId, clone(messagesFixture.messages as ChatMessage[])],
+]);
 
 const state: MockState = {
   group: initialGroup,
@@ -94,6 +118,8 @@ const state: MockState = {
   planTimer: null,
   rooms: initialRooms,
   codeToGroup: initialCodes,
+  roomMessages: initialMessages,
+  interviewStage: new Map<string, number>(),
 };
 
 if (typeof window !== "undefined") {
@@ -512,7 +538,7 @@ export async function mockCreateRoom(req: CreateRoomRequest): Promise<CreateRoom
         memberId: "rohan",
         name: "Rohan",
         origin: "DEL",
-        status: "SUBMITTED",
+        status: "INTERVIEWING",
         version: now,
         finalized: false,
       },
@@ -521,7 +547,45 @@ export async function mockCreateRoom(req: CreateRoomRequest): Promise<CreateRoom
   };
   state.rooms.set(groupId, newRoom);
   state.codeToGroup.set(roomCode, groupId);
+  state.interviewStage.set(groupId, 0);
+
+  const welcomeId = nextMockMsgId();
+  const q1Id = nextMockMsgId();
+  state.roomMessages.set(groupId, [
+    {
+      msgId: welcomeId.msgId,
+      ts: welcomeId.ts,
+      channel: "private:rohan",
+      author: "agent",
+      kind: "welcome",
+      text: `Hi Rohan! You created '${newRoom.group.name}': Goa, about ₹${req.budgetPerPerson.toLocaleString("en-IN")} each. I'll ask a few quick questions so we can plan a trip that works for everyone.`,
+      data: null,
+    },
+    {
+      msgId: q1Id.msgId,
+      ts: q1Id.ts,
+      channel: "private:rohan",
+      author: "agent",
+      kind: "question",
+      text: "Which city will you start from?",
+      data: {
+        slot: "origin",
+        choices: ["Delhi", "Kolkata", "Mumbai", "Bengaluru", "Hyderabad", "Chennai"],
+      },
+    },
+  ]);
+
   return { groupId, roomCode };
+}
+
+function effectiveRoomMe(room: RoomView): string {
+  if (typeof window !== "undefined") {
+    const asParam = new URLSearchParams(window.location.search).get("as");
+    if (asParam && room.members.some((m) => m.memberId === asParam)) {
+      return asParam;
+    }
+  }
+  return room.me;
 }
 
 export async function mockJoinRoom(req: JoinRoomRequest): Promise<JoinRoomResponse> {
@@ -535,7 +599,7 @@ export async function mockJoinRoom(req: JoinRoomRequest): Promise<JoinRoomRespon
   if (!room) {
     throw new ApiError(404, "unknown room code");
   }
-  return { groupId, memberId: room.me };
+  return { groupId, memberId: effectiveRoomMe(room) };
 }
 
 export async function mockGetMyRooms(): Promise<MyRoomsResponse> {
@@ -545,7 +609,7 @@ export async function mockGetMyRooms(): Promise<MyRoomsResponse> {
     name: r.group.name,
     roomCode: r.roomCode,
     chatPhase: r.chatPhase,
-    memberId: r.me,
+    memberId: effectiveRoomMe(r),
   }));
   return { rooms };
 }
@@ -553,5 +617,305 @@ export async function mockGetMyRooms(): Promise<MyRoomsResponse> {
 export async function mockGetRoom(groupId: string): Promise<RoomView> {
   await wait();
   const room = state.rooms.get(groupId) ?? seededRoom;
-  return clone(room);
+  const copy = clone(room);
+  copy.me = effectiveRoomMe(copy);
+  return copy;
+}
+
+function appendMockMessage(
+  groupId: string,
+  channel: ChatMessage["channel"],
+  author: string,
+  kind: ChatMessage["kind"],
+  text: string,
+  data: Record<string, unknown> | null = null
+): ChatMessage {
+  const { msgId, ts } = nextMockMsgId();
+  const msg: ChatMessage = { msgId, ts, channel, author, kind, text, data };
+  const list = state.roomMessages.get(groupId) ?? [];
+  list.push(msg);
+  state.roomMessages.set(groupId, list);
+  return msg;
+}
+
+function advanceMockInterview(groupId: string, room: RoomView, meId: string, userText: string): void {
+  const stage = state.interviewStage.get(groupId) ?? 0;
+  const channel: ChatMessage["channel"] = `private:${meId}`;
+  const lower = userText.toLowerCase();
+
+  if (stage === 0) {
+    state.interviewStage.set(groupId, 1);
+    appendMockMessage(groupId, channel, "agent", "question", "How would you like to travel?", {
+      slot: "modes",
+      choices: ["Flight", "Train", "Bus", "Any"],
+    });
+    return;
+  }
+  if (stage === 1) {
+    state.interviewStage.set(groupId, 2);
+    appendMockMessage(
+      groupId,
+      channel,
+      "agent",
+      "question",
+      `Got it. What's the most you can spend on the journey to Goa? The room suggests about ₹${room.budgetPerPerson.toLocaleString("en-IN")}.`,
+      { slot: "budget", choices: ["₹3,000", "₹5,000", "₹7,000"] }
+    );
+    return;
+  }
+  if (stage === 2) {
+    state.interviewStage.set(groupId, 3);
+    appendMockMessage(groupId, channel, "agent", "question", "Which days can you travel?", {
+      slot: "availability",
+    });
+    return;
+  }
+  if (stage === 3) {
+    state.interviewStage.set(groupId, 4);
+    appendMockMessage(groupId, channel, "agent", "question", "Is an overnight journey fine for you?", {
+      slot: "noOvernight",
+      choices: ["Overnight is fine", "Prefer no overnight"],
+    });
+    return;
+  }
+  if (stage === 4) {
+    state.interviewStage.set(groupId, 5);
+    appendMockMessage(
+      groupId,
+      channel,
+      "agent",
+      "summary",
+      "Here's what I understood: from Delhi, trains/flights, within budget, overnight is fine.",
+      {
+        member: {
+          memberId: meId,
+          name: "Rohan",
+          origin: "DEL",
+          budget: room.budgetPerPerson,
+          hard: { modes: ["train"], noOvernight: false },
+          soft: { weights: { cost: 50, time: 25, comfort: 25 } },
+          relaxable: ["budget+15%"],
+          status: "SUBMITTED",
+        },
+        choices: ["Looks right", "Change something"],
+      }
+    );
+    return;
+  }
+  if (stage === 5 && lower.includes("change")) {
+    state.interviewStage.set(groupId, 1);
+    appendMockMessage(groupId, channel, "agent", "question", "No problem — how would you like to travel?", {
+      slot: "modes",
+      choices: ["Flight", "Train", "Bus", "Any"],
+    });
+    return;
+  }
+
+  // Confirmed summary -> mark submitted and soon open GROUP_CHAT
+  state.interviewStage.set(groupId, 6);
+  const meMember = room.members.find((m) => m.memberId === meId);
+  if (meMember) {
+    meMember.status = "SUBMITTED";
+    meMember.origin = "DEL";
+  }
+  appendMockMessage(groupId, channel, "agent", "system", "Thanks! Waiting for Rathish and Sana to finish.");
+
+  window.setTimeout(() => {
+    const r = state.rooms.get(groupId);
+    if (!r || r.chatPhase !== "INTERVIEW") {
+      return;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    r.chatPhase = "GROUP_CHAT";
+    r.group.status = "PLANS_READY";
+    r.currentProposal = { planSetId: `${groupId}-mock-ps`, choice: "offer:0" };
+    r.members = [
+      { memberId: "rathish", name: "Rathish", origin: "MAA", status: "SUBMITTED", version: now, finalized: false },
+      { memberId: "rohan", name: "Rohan", origin: "DEL", status: "SUBMITTED", version: now, finalized: false },
+      { memberId: "sana", name: "Sana", origin: "HYD", status: "SUBMITTED", version: now, finalized: false },
+    ];
+    appendMockMessage(groupId, "group", "agent", "system", "Everyone has shared their preferences. Here's the group:");
+    appendMockMessage(
+      groupId,
+      "group",
+      "agent",
+      "summary",
+      "Rathish: Chennai, flight or train, ₹7,000. Rohan: Delhi, train, ₹5,000. Sana: Hyderabad, train or bus, ₹3,000.",
+      {
+        members: [
+          { memberId: "rathish", name: "Rathish", origin: "MAA", modes: ["flight", "train"], budget: 7000, noOvernight: false },
+          { memberId: "rohan", name: "Rohan", origin: "DEL", modes: ["train"], budget: r.budgetPerPerson, noOvernight: false },
+          { memberId: "sana", name: "Sana", origin: "HYD", modes: ["train", "bus"], budget: 3000, noOvernight: true },
+        ],
+      }
+    );
+    appendMockMessage(
+      groupId,
+      "group",
+      "agent",
+      "text",
+      "One small adjustment would help everyone arrive closer together. I've messaged privately."
+    );
+    appendMockMessage(
+      groupId,
+      `private:${meId}`,
+      "agent",
+      "suggestion",
+      "If you're okay with an overnight train from Delhi, everyone arrives within 2 hours of each other. Would that work for you?",
+      {
+        offerIndex: 0,
+        concession: "noOvernight",
+        choice: "offer:0",
+        choices: ["Yes, that works", "No, I'd rather not"],
+      }
+    );
+  }, 1200);
+}
+
+export async function mockGetMessages(
+  groupId: string,
+  channel: "group" | "private",
+  since?: string
+): Promise<GetMessagesResponse> {
+  await wait();
+  const room = state.rooms.get(groupId) ?? seededRoom;
+  const meId = effectiveRoomMe(room);
+  const targetChannel: ChatMessage["channel"] = channel === "group" ? "group" : `private:${meId}`;
+  const all = state.roomMessages.get(groupId) ?? [];
+  const filtered = all
+    .filter((m) => m.channel === targetChannel && (!since || m.msgId > since))
+    .sort((a, b) => (a.msgId < b.msgId ? -1 : a.msgId > b.msgId ? 1 : 0))
+    .slice(0, 100);
+  return {
+    messages: clone(filtered),
+    chatPhase: room.chatPhase,
+  };
+}
+
+export async function mockPostMessage(
+  groupId: string,
+  req: PostMessageRequest
+): Promise<PostMessageResponse> {
+  await wait();
+  const room = state.rooms.get(groupId);
+  if (!room) {
+    throw new ApiError(404, "room not found");
+  }
+  const text = req.text.trim();
+  if (!text) {
+    throw new ApiError(400, "text is required");
+  }
+  if (req.channel === "group" && room.chatPhase === "INTERVIEW") {
+    throw new ApiError(409, "group chat opens after every member finishes their interview");
+  }
+
+  const meId = effectiveRoomMe(room);
+  const targetChannel: ChatMessage["channel"] = req.channel === "group" ? "group" : `private:${meId}`;
+  const posted = appendMockMessage(groupId, targetChannel, meId, "text", text);
+
+  window.setTimeout(() => {
+    const r = state.rooms.get(groupId);
+    if (!r) {
+      return;
+    }
+    if (r.chatPhase === "INTERVIEW" && req.channel === "private") {
+      advanceMockInterview(groupId, r, meId, text);
+      return;
+    }
+    const lower = text.toLowerCase();
+    if (req.channel === "private") {
+      if (lower.includes("yes") || lower.includes("ok") || lower.includes("night train") || lower.includes("works")) {
+        if (r.chatPhase === "GROUP_CHAT") {
+          r.chatPhase = "FINALIZING";
+          r.currentProposal = r.currentProposal ?? { planSetId: `${groupId}-mock-ps`, choice: "offer:0" };
+          appendMockMessage(
+            groupId,
+            "group",
+            "agent",
+            "text",
+            "Everyone now arrives within about 2 hours of each other. Does this plan work for you all?"
+          );
+          appendMockMessage(
+            groupId,
+            "group",
+            "agent",
+            "finalize",
+            "Everyone's on board 🎉 Press FINALIZE to lock the trip.",
+            r.currentProposal as unknown as Record<string, unknown>
+          );
+        }
+        appendMockMessage(groupId, targetChannel, "agent", "text", "Noted — updated your preference privately.");
+      } else {
+        appendMockMessage(
+          groupId,
+          targetChannel,
+          "agent",
+          "text",
+          "Got it! I'll keep that in mind without sharing details in the group chat."
+        );
+      }
+      return;
+    }
+
+    if (req.channel === "group" && r.chatPhase === "GROUP_CHAT") {
+      if (lower.includes("ok") || lower.includes("works") || lower.includes("agree") || lower.includes("good")) {
+        r.chatPhase = "FINALIZING";
+        r.currentProposal = r.currentProposal ?? { planSetId: `${groupId}-mock-ps`, choice: "offer:0" };
+        appendMockMessage(
+          groupId,
+          "group",
+          "agent",
+          "finalize",
+          "Everyone's on board 🎉 Press FINALIZE to lock the trip.",
+          r.currentProposal as unknown as Record<string, unknown>
+        );
+      }
+    }
+  }, 550);
+
+  return { msgId: posted.msgId };
+}
+
+export async function mockFinalizeRoom(groupId: string): Promise<FinalizeResponse> {
+  await wait();
+  const room = state.rooms.get(groupId);
+  if (!room) {
+    throw new ApiError(404, "room not found");
+  }
+  if (room.chatPhase !== "FINALIZING") {
+    throw new ApiError(409, "room is not ready to finalize");
+  }
+  const meId = effectiveRoomMe(room);
+  const meMember = room.members.find((m) => m.memberId === meId);
+  if (meMember) {
+    meMember.finalized = true;
+  }
+
+  const finalizedBy = room.members.filter((m) => m.finalized).map((m) => m.memberId);
+  const allDone = room.members.length > 0 && finalizedBy.length === room.members.length;
+  if (allDone) {
+    room.chatPhase = "LOCKED";
+    room.group.status = "LOCKED";
+    room.group.lockedChoice = room.currentProposal?.choice ?? "safest";
+    return { finalizedBy, of: room.members.length, locked: true };
+  }
+
+  window.setTimeout(() => {
+    const r = state.rooms.get(groupId);
+    if (!r || r.chatPhase !== "FINALIZING") {
+      return;
+    }
+    for (const m of r.members) {
+      m.finalized = true;
+    }
+    r.chatPhase = "LOCKED";
+    r.group.status = "LOCKED";
+    r.group.lockedChoice = r.currentProposal?.choice ?? "safest";
+  }, 2500);
+
+  return {
+    finalizedBy,
+    of: room.members.length,
+    locked: false,
+  };
 }

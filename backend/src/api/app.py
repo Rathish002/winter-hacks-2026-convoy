@@ -1,6 +1,7 @@
 """Converge REST API router and shared DynamoDB / JSON helpers."""
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from decimal import Decimal
@@ -91,13 +92,43 @@ def strip_keys(item: dict[str, Any], *extra: str) -> dict[str, Any]:
     return {k: v for k, v in item.items() if k not in drop}
 
 
+def _bearer_sub(raw_headers: dict[str, Any]) -> str | None:
+    auth_hdr = raw_headers.get("authorization")
+    if not isinstance(auth_hdr, str) or not auth_hdr.lower().startswith("bearer "):
+        return None
+    token = auth_hdr.split(" ", 1)[1].strip()
+    parts = token.split(".")
+    if len(parts) < 2:
+        return None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        sub = claims.get("sub")
+        return sub.strip() if isinstance(sub, str) and sub.strip() else None
+    except Exception:
+        return None
+
+
 def authorise(event: dict[str, Any], group_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Validate X-Invite-Token (case-insensitive) against META.inviteToken."""
+    """Validate X-Invite-Token (v1 groups) or Cognito room membership (v2 rooms)."""
     raw_headers = event.get("headers") or {}
     lower_headers = {str(k).lower(): v for k, v in raw_headers.items()}
-    token = lower_headers.get("x-invite-token")
     group = get_item(group_id, "META")
-    if not group or not isinstance(token, str) or not token:
+    if not group:
+        return None, err(403, "invalid invite token")
+
+    if group.get("roomCode") and not group.get("inviteToken"):
+        claims_sub = (((event.get("requestContext") or {}).get("authorizer") or {}).get("claims") or {}).get("sub")
+        sub = str(claims_sub).strip() if isinstance(claims_sub, str) and claims_sub.strip() else _bearer_sub(lower_headers)
+        if not sub:
+            return None, err(403, "missing room credentials")
+        members = query_prefix(group_id, "MEMBER#")
+        if any(m.get("userSub") == sub for m in members):
+            return group, None
+        return None, err(403, "you are not a member of this room")
+
+    token = lower_headers.get("x-invite-token")
+    if not isinstance(token, str) or not token:
         return None, err(403, "invalid invite token")
     if not secrets.compare_digest(token, str(group.get("inviteToken", ""))):
         return None, err(403, "invalid invite token")
@@ -105,6 +136,7 @@ def authorise(event: dict[str, Any], group_id: str) -> tuple[dict[str, Any] | No
 
 
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
+    import chat
     import groups
     import members
     import planning
@@ -144,6 +176,9 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         ("POST", "/rooms/join"): lambda: rooms.join_room(event, body),
         ("GET", "/me/rooms"): lambda: rooms.my_rooms(event),
         ("GET", "/rooms/{groupId}"): lambda: rooms.get_room(event, p["groupId"]),
+        ("GET", "/rooms/{groupId}/messages"): lambda: chat.get_messages(event, p["groupId"]),
+        ("POST", "/rooms/{groupId}/messages"): lambda: chat.post_message(event, p["groupId"], body),
+        ("POST", "/rooms/{groupId}/finalize"): lambda: chat.finalize_room(event, p["groupId"]),
     }
     fn = routes.get((method, resource))
     return fn() if fn else err(404, "not found")

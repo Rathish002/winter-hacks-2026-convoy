@@ -33,7 +33,8 @@ def _invoke_prepare_travel(group_id: str, choice: str) -> str | None:
 
 
 def _create_monitor_schedule(group_id: str, group: dict[str, Any]) -> None:
-    end = datetime.fromtimestamp(float(group["arriveToEpoch"]), tz=timezone.utc) + timedelta(days=1)
+    target_epoch = group.get("meetupTargetEpoch") or group["arriveToEpoch"]
+    end = datetime.fromtimestamp(float(target_epoch), tz=timezone.utc) + timedelta(hours=12)
     try:
         scheduler.create_schedule(
             Name=f"converge-{group_id}",
@@ -78,8 +79,41 @@ def _lock_on_consensus(group_id: str, group: dict[str, Any], winner: str) -> dic
         )
         return app.err(500, "failed to prepare travel", details={"reason": prep_err})
 
-    _create_monitor_schedule(group_id, group)
+    latest_group = app.get_item(group_id, models.SK.META) or group
+    _create_monitor_schedule(group_id, latest_group)
     return None
+
+
+def lock_room_on_finalize(group_id: str, group: dict[str, Any], winner: str) -> tuple[bool, dict[str, Any] | None]:
+    """Conditionally lock a v2 room from FINALIZING -> LOCKED; only the winning caller prepares travel.
+    Returns (did_lock_by_caller, error_response_if_any)."""
+    prev_status = str(group.get("status") or "PLANS_READY")
+    try:
+        store.table().update_item(
+            Key={"PK": store.pk(group_id), "SK": models.SK.META},
+            UpdateExpression="SET #s = :locked, chatPhase = :locked, lockedChoice = :winner",
+            ConditionExpression="attribute_exists(chatPhase) AND chatPhase = :finalizing",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":locked": "LOCKED", ":finalizing": "FINALIZING", ":winner": winner},
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False, None
+        raise
+
+    prep_err = _invoke_prepare_travel(group_id, winner)
+    if prep_err is not None:
+        store.table().update_item(
+            Key={"PK": store.pk(group_id), "SK": models.SK.META},
+            UpdateExpression="SET #s = :prev, chatPhase = :finalizing, lastError = :err REMOVE lockedChoice",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":prev": prev_status, ":finalizing": "FINALIZING", ":err": prep_err},
+        )
+        return False, app.err(500, "failed to prepare travel", details={"reason": prep_err})
+
+    latest_group = app.get_item(group_id, models.SK.META) or group
+    _create_monitor_schedule(group_id, latest_group)
+    return True, None
 
 
 def vote(event: dict[str, Any], group_id: str, body: dict[str, Any]) -> dict[str, Any]:
