@@ -146,3 +146,41 @@ Fix:
   connection hub: next train on the same link, a flight from the hub's airport, or a taxi; "stay" means the later train.
 - Tests: 2-leg itinerary, 3 h fog delay on leg 1 vs 90 min layover → ACT before arriving at the hub, alternative =
   flight from the hub airport.
+
+## 8. General, parameterised concessions instead of five fixed codes
+**Raised by Rathish, 19 Dec.** Concessions are a fixed enum (`noOvernight`, `budget+15%`, `modes+flight|bus|train`)
+hard-coded in the contract, engine.RELAXATIONS, negotiate/compute_backups/reroute_options, API validation, the
+capture prompt, the frontend and the agents' wording tables. Real travellers bend on many more things, by varying
+amounts.
+
+Fix (contracts/* PR, both approve):
+- Relaxation becomes data: `{ field, op, amount|value }`, e.g. budget scale 1.10/1.15/1.25, modes add <mode>,
+  latestArrive shift +2 h, earliestDepart shift −3 h, maxChanges add 1. Members' `relaxable` lists fields with a
+  max amount they accept ("budget up to +20%").
+- Engine: one generic `relax(member, r)`; negotiate searches a ladder per field and picks the SMALLEST amount that
+  unlocks a plan (fairer than a fixed +15%); concession cost = normalised amount, so offers stay comparable.
+- Agents: text generated from the structure (no wording tables); capture extracts new kinds from free text,
+  validated against a whitelist of fields and bounded amounts.
+- API/UI: validation per field; frontend renders sliders/chips from the field list.
+- Tests: a budget ladder unlocks at +10% (not +15%); a time-shift concession unlocks a plan the old five can't.
+
+## 9. Context-based cost sharing from members' own limits (planning AND in transit)
+**Raised by Rathish, 19 Dec.** The budget concession is a fixed `budget+15%`, members only give a budget and a
+yes/no checkbox, and mid-trip the reroute's extra cost (e.g. ₹6,200 Vadodara flight) is all the traveller's.
+Only planning-time `compensationPerOther` is computed from real prices (even split, null if it breaks a budget).
+
+Wanted: the percentage is computed at the moment from real prices and each member's own stated limits.
+- Member input (contract + form + capture): `shareLimit` = max ₹ they will chip in for others and/or
+  `maxOverBudgetPct` for themselves ("I can go 10% over", "I can add ₹1,000 if it saves the trip").
+- At decision time (negotiate offer or reroute alternative): extra = new price − booked/reference price;
+  headroom_i = min(limit_i, budget_i − current spend_i); conceder pays up to their own headroom first (fix #4),
+  the rest is split in proportion to headroom, never above any limit (whole INR, redistribute capped remainders).
+  If total headroom < extra → the alternative needs the conceder to pay fully, or is marked not shareable.
+- Output: per-member amounts + "about N% more each" in the alert / mediation text (agents use only these numbers).
+- In transit: everyone with a non-zero share must confirm (group confirm links with their amount), not only the
+  traveller; ACT proposals carry `costSplit: {memberId: inr}` (contract change).
+- Builds on fix #4 (two-stage payment) and fix #8 (parameterised concessions).
+- Tests: ₹6,200 flight, Rohan headroom ₹2,000, five friends with ₹1,000/₹500/0/... limits -> exact split, nobody over
+  limit; total headroom too small -> "not shareable".
+- **Status (19 Dec):** parked by Rathish until after the first deploy + E2E test; then tackle #4 + #8 + #9 together
+  as one "fair, context-based cost sharing" change (single contracts/* PR).
