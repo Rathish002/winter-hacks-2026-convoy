@@ -173,8 +173,16 @@ def _journey_risk(journey: dict, locked: dict | None) -> dict:
     return (opt or {}).get("risk") or DEFAULT_RISK
 
 
-def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool) -> tuple[dict, int]:
+DEMO_SIGNAL_GAP_SEC = 15 * 60   # demo replay: each signal counts as >= one monitor interval after the previous one
+
+
+def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool, min_gap: int = 0) -> tuple[dict, int]:
     """Fold signals (time order) into the estimator. Returns (state, number of rejected measurements).
+
+    min_gap > 0 (demo mode only): the replay sends what would be ~15 min apart a few seconds apart, so the predict
+    step adds almost no uncertainty and the filter stays sure of an old estimate (live E2E run: an official
+    "290 min late" moved a 121 +- 4 min estimate only to 144). Treating each signal as >= min_gap after the previous
+    one restores the uncertainty real time would have added. Live mode (min_gap 0) is unchanged.
 
     gps/official with delaySec -> Kalman update (after the plausibility gate, unless gate=False in demo mode, where
     the replay sends hours of delay seconds apart);  gps without delaySec -> heartbeat: time passes, staleness 0
@@ -184,6 +192,8 @@ def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool) -> tupl
     rejected = 0
     for s in sorted(signals, key=lambda x: x["ts"]):
         kind, delay = s.get("type"), s.get("delaySec")
+        if min_gap and s["ts"] - st["t"] < min_gap:
+            st = {**st, "t": s["ts"] - min_gap}        # predict over one virtual interval (kalman keeps t = ts after)
         if kind == "cancelled":
             st = {**st, "cancelled": True}
         elif delay is not None:
@@ -237,7 +247,8 @@ def estimate(event, _ctx):
             first = min([j["depart"]] + [s["ts"] - 1 for s in all_signals])
             st = st or baseline_estimator(risk, first)
             signals = [s for s in all_signals if s["ts"] > st["t"]]
-            st, rejected = apply_signals(st, signals, j.get("fogLevel", 0.5), gate)
+            st, rejected = apply_signals(st, signals, j.get("fogLevel", 0.5), gate,
+                                         min_gap=0 if gate else DEMO_SIGNAL_GAP_SEC)
             if rejected:
                 print(json.dumps({"msg": "implausible measurements skipped", "member": m, "count": rejected}))
             if now > st["t"]:
@@ -401,7 +412,9 @@ def alert_policy(event, _ctx):
 
 
 # ------------------------------------------------------------------ replan: propose
-PROPOSE_MARGIN = 0.05        # an alternative must beat "stay" by this much score, else we only alert
+PROPOSE_MARGIN = 0.05        # an alternative must beat "stay" by this much score, else we only alert ...
+MIN_ON_TIME_GAIN = 0.30      # ... unless it raises the chance of making the meetup by this much (the traveller decides
+                             # whether that is worth the money; live E2E: a 23% -> 99% flight lost on cost by 0.007)
 MAX_ALTERNATIVES = 2
 MIN_BACKUP_LEAD_S = 30 * 60  # a stored Plan B must still depart >= 30 min from now
 
@@ -411,12 +424,17 @@ def _name(member: dict | None, member_id: str) -> str:
 
 
 def pick_alternatives(alts: list[dict]) -> list[dict]:
-    """Top 2 alternatives that beat `stay` by PROPOSE_MARGIN (alts are sorted best first).
+    """Top 2 alternatives worth proposing (alts are sorted best first, by score): an alternative qualifies when it
+    beats `stay` by PROPOSE_MARGIN, or raises the on-time chance by MIN_ON_TIME_GAIN (a costly flight that rescues
+    the meetup is still worth showing; the traveller decides). Order stays by score.
     If the best two are both reroutes via the same hub (e.g. two Vadodara flights), #2 becomes the next candidate of a
     different kind or hub, so the traveller gets a real choice. Falls back to the same-hub one if nothing else qualifies."""
     stay = next((a for a in alts if a["kind"] == "stay"), None)
     bar = (stay["score"] - PROPOSE_MARGIN) if stay else float("inf")
-    good = [a for a in alts if a["kind"] != "stay" and a["score"] < bar]
+    stay_on_time = stay.get("pOnTime") if stay else None
+    good = [a for a in alts if a["kind"] != "stay" and (
+        a["score"] < bar or (stay_on_time is not None and a.get("pOnTime") is not None
+                             and a["pOnTime"] - stay_on_time >= MIN_ON_TIME_GAIN))]
     if len(good) < 2:
         return good
     first = good[0]

@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 from converge_common import models, store
 
 import app
@@ -16,19 +17,52 @@ import validation
 sns = boto3.client("sns")
 
 
+def _union(a: list, b: list) -> list:
+    return a + [x for x in b if x not in a]
+
+
 def subscribe_email(email: str | None, group_id: str, audience: str = "group") -> None:
-    """Subscribe an email address to the group's SNS alert filter if configured."""
+    """Subscribe an email address to the group's SNS alert filter if configured.
+
+    SNS keeps ONE subscription per (topic, email). When the address is already subscribed with a
+    different filter (organiser who is also a traveller, or the same person in two groups), we merge
+    the filters instead of failing. Verified on a live topic (19 Dec): subscribe() without Attributes
+    returns the existing ARN even while it is pending confirmation, and set_subscription_attributes
+    works on pending subscriptions. Alerts are best effort: an SNS error never fails the API call.
+    """
     topic = os.environ.get("ALERTS_TOPIC_ARN", "")
     if not email or not topic:
         return
     audiences = ["group"] if audience == "group" else ["group", audience]
-    sns.subscribe(
-        TopicArn=topic,
-        Protocol="email",
-        Endpoint=email,
-        ReturnSubscriptionArn=True,
-        Attributes={"FilterPolicy": json.dumps({"groupId": [group_id], "audience": audiences})},
-    )
+    policy = {"groupId": [group_id], "audience": audiences}
+    try:
+        sns.subscribe(
+            TopicArn=topic,
+            Protocol="email",
+            Endpoint=email,
+            ReturnSubscriptionArn=True,
+            Attributes={"FilterPolicy": json.dumps(policy)},
+        )
+        return
+    except ClientError as e:
+        if "already exists" not in str(e):
+            print(json.dumps({"level": "WARN", "msg": "sns subscribe failed", "groupId": group_id,
+                              "code": e.response.get("Error", {}).get("Code")}))
+            return
+    try:
+        arn = sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=email,
+                            ReturnSubscriptionArn=True)["SubscriptionArn"]
+        attrs = sns.get_subscription_attributes(SubscriptionArn=arn).get("Attributes", {})
+        current = json.loads(attrs.get("FilterPolicy") or "{}")
+        merged = {
+            "groupId": _union(current.get("groupId", []), policy["groupId"]),
+            "audience": _union(current.get("audience", []), policy["audience"]),
+        }
+        sns.set_subscription_attributes(SubscriptionArn=arn, AttributeName="FilterPolicy",
+                                        AttributeValue=json.dumps(merged))
+    except ClientError as e:
+        print(json.dumps({"level": "WARN", "msg": "sns filter merge failed", "groupId": group_id,
+                          "code": e.response.get("Error", {}).get("Code")}))
 
 
 def create_group(event: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:

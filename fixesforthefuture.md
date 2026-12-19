@@ -184,3 +184,18 @@ Wanted: the percentage is computed at the moment from real prices and each membe
   limit; total headroom too small -> "not shareable".
 - **Status (19 Dec):** parked by Rathish until after the first deploy + E2E test; then tackle #4 + #8 + #9 together
   as one "fair, context-based cost sharing" change (single contracts/* PR).
+
+## 10. SNS subscribe crashes when one email is used twice (Vimal: `backend/src/api/groups.py`)
+- Found by the E2E smoke test (19 Dec): organiser and a member share an email, so `POST /groups/{id}/members` returns 502
+  with `InvalidParameter: Subscription already exists with different attributes`. SNS allows one subscription per
+  email per topic, and organiser-is-also-a-traveller is the normal case.
+- Fix: in `subscribe_email`, on that error find the existing subscription (`list_subscriptions_by_topic`), merge its
+  FilterPolicy (union of `audience` lists) and `set_subscription_attributes`; never let SNS errors 502 the API
+  (log + continue). Same email in two groups needs groupId and audience pairs, so either one topic per group or a
+  combined attribute such as `target = "<groupId>:<audience>"`.
+- **Status (19 Dec): FIXED** with Vimal's permission. `subscribe_email` tries the normal subscribe; on "already exists" it
+  re-subscribes WITHOUT attributes (returns the existing ARN, even while pending, verified live), reads the FilterPolicy,
+  unions groupId + audience and sets it. Any SNS error is logged and the API still answers. 3 tests in test_api.py.
+- Remaining limit: the same email in TWO groups gets a cross-product filter (groupId [g1,g2] x audience [..]), so it
+  could receive another group's organiser/member-id messages. Proper fix: one combined attribute
+  `target = "<groupId>:<audience>"` (contracts/* change touching the publishers).

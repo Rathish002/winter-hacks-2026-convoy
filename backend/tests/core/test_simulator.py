@@ -71,3 +71,18 @@ def test_demo_setup_without_reset_keeps_data(ddb_table, rohan_journey):
     assert store.get(GID, models.SK.META)["meetupTargetEpoch"] == rohan_journey["scheduledArrive"] + 9000
     with pytest.raises(SystemExit):
         sim.demo_setup(ddb_table, "nogroup", "rohan", 3)
+
+
+def test_demo_fit_uses_option_arrive_and_needs_scripted_fog(hubs_doc, scenario):
+    plans = json.loads((REPO / "shared/contracts/fixtures/plans_ready.json").read_text(encoding="utf-8"))["planSet"]
+    legs = {p["label"]: p["legs"]["rohan"] for p in plans["plans"]}
+    assert sim.demo_fit(legs["safest"], hubs_doc, scenario["fogOverride"]) is True      # Option shape (arrive)
+    assert sim.demo_fit(legs["tightest"], hubs_doc, scenario["fogOverride"]) is False   # daytime train, no fog
+    assert sim.demo_fit({**legs["safest"], "origin": "BLR", "mode": "bus"}, hubs_doc, scenario["fogOverride"]) is False
+
+
+def test_late_others_flags_members_landing_after_the_demo_meetup():
+    """First live E2E run: Rohan's night train lands 01:06, Sana's bus 08:30 -> Sana hijacked the story."""
+    target = 1_000_000
+    others = {"sana": target + 5 * 3600, "meera": target - 3 * 3600, "dev": target - 1 * 3600}
+    assert sim.late_others(target, others) == ["dev", "sana"]           # dev is < 2 h before the meetup
