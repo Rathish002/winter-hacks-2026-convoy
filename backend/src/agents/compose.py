@@ -63,6 +63,11 @@ def decide_by(alt: dict) -> int | None:
     return None
 
 
+def _whole(x):
+    """DynamoDB numbers come back as Decimal/float (321.0): show whole minutes ("321 min")."""
+    return None if x is None else int(round(float(x)))
+
+
 def build_facts(event: dict) -> dict:
     gid = event["groupId"]
     a = store.get(gid, models.SK.assess(int(event["assessmentId"]))) or {}
@@ -72,8 +77,10 @@ def build_facts(event: dict) -> dict:
     member = store.get(gid, models.SK.member(worst)) if worst else None
     names = hub_names()
     facts = {"level": event["level"], "traveller": (member or {}).get("name") or worst,
-             "delaySoFarMin": est.get("delayMin"), "forecastDelayMin": per.get("forecastDelayMin", est.get("delayMin")),
-             "plusMinusMin": per.get("forecastSdMin", est.get("sdMin")), "minutesSinceLastUpdate": est.get("stalenessMin"),
+             "delaySoFarMin": _whole(est.get("delayMin")),
+             "forecastDelayMin": _whole(per.get("forecastDelayMin", est.get("delayMin"))),
+             "plusMinusMin": _whole(per.get("forecastSdMin", est.get("sdMin"))),
+             "minutesSinceLastUpdate": _whole(est.get("stalenessMin")),
              "etaGoa": hhmm(per["etaEpoch"]) if per.get("etaEpoch") else None,
              "fogAhead": [{"station": names.get(f["hub"], f["hub"]), "at": hhmm(f["at"]), "fog": fog_label(f["fog"])}
                           for f in per.get("fogAhead") or []],

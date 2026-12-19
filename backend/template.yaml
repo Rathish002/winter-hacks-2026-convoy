@@ -176,7 +176,7 @@ Resources:
       CodeUri: src/core/
       Handler: handlers.load_options
       Policies:
-        - DynamoDBReadPolicy: { TableName: !Ref ConvergeTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }   # writes RUN#<runId>#OPTIONS
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
 
   WeatherRiskFunction:
@@ -185,6 +185,7 @@ Resources:
       CodeUri: src/core/
       Handler: handlers.weather_risk
       Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }   # reads + rewrites RUN#<runId>#OPTIONS with fog
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
 
   OptimizerFunction:

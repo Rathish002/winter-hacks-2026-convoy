@@ -584,3 +584,47 @@ def test_live_v1_backward_compatibility(ddb_table):
     assert j["fogAhead"] == []
     assert live["pendingProposal"]["alternatives"] is None
     assert live["pendingProposal"]["chosenIndex"] is None
+
+
+# --- SNS: one subscription per (topic, email) -> merge filters, never fail the API (fix #10) ---
+
+def _sns_error(code: str, msg: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": msg}}, "Subscribe")
+
+
+def test_subscribe_same_email_merges_filter_policy(monkeypatch):
+    monkeypatch.setenv("ALERTS_TOPIC_ARN", "arn:aws:sns:ap-south-1:123456789012:alerts")
+    sns_mock = MagicMock()
+    sns_mock.subscribe.side_effect = [
+        _sns_error("InvalidParameter", "Invalid parameter: Attributes Reason: Subscription already exists with different attributes"),
+        {"SubscriptionArn": "arn:aws:sns:ap-south-1:123456789012:alerts:sub-1"},
+    ]
+    sns_mock.get_subscription_attributes.return_value = {
+        "Attributes": {"FilterPolicy": json.dumps({"groupId": ["g1"], "audience": ["group", "organiser"]})}}
+    with patch.object(groups, "sns", sns_mock):
+        groups.subscribe_email("priya@example.com", "g1", audience="priya")
+    assert "Attributes" not in sns_mock.subscribe.call_args_list[1].kwargs  # lookup call keeps existing attrs
+    set_kwargs = sns_mock.set_subscription_attributes.call_args.kwargs
+    assert set_kwargs["SubscriptionArn"].endswith("sub-1")
+    assert json.loads(set_kwargs["AttributeValue"]) == {"groupId": ["g1"], "audience": ["group", "organiser", "priya"]}
+
+
+def test_subscribe_other_sns_error_does_not_raise(monkeypatch):
+    monkeypatch.setenv("ALERTS_TOPIC_ARN", "arn:aws:sns:ap-south-1:123456789012:alerts")
+    sns_mock = MagicMock()
+    sns_mock.subscribe.side_effect = _sns_error("Throttling", "Rate exceeded")
+    with patch.object(groups, "sns", sns_mock):
+        groups.subscribe_email("priya@example.com", "g1", audience="organiser")
+    sns_mock.set_subscription_attributes.assert_not_called()
+
+
+def test_subscribe_merge_failure_does_not_raise(monkeypatch):
+    monkeypatch.setenv("ALERTS_TOPIC_ARN", "arn:aws:sns:ap-south-1:123456789012:alerts")
+    sns_mock = MagicMock()
+    sns_mock.subscribe.side_effect = [
+        _sns_error("InvalidParameter", "Subscription already exists with different attributes"),
+        {"SubscriptionArn": "arn:sub"},
+    ]
+    sns_mock.get_subscription_attributes.side_effect = _sns_error("NotFound", "gone")
+    with patch.object(groups, "sns", sns_mock):
+        groups.subscribe_email("priya@example.com", "g1", audience="priya")
