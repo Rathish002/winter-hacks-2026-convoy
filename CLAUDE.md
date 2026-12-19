@@ -30,3 +30,5 @@ Timetables, fares and delays are mocked (`tools/mockdata`); weather is live (Ope
 
 ## Guiding Rules
 Always give explanation to any questions asked concisely and in short and excplain in deep only when asked.
+
+You are very much welcome suggest enhancemenst or updates or better design choices apart from what's mentioned in the prompt
