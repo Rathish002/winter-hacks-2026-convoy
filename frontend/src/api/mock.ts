@@ -1,15 +1,23 @@
 import {
   MODES,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
   type CreateGroupRequest,
   type CreateGroupResponse,
+  type CreateRoomRequest,
+  type CreateRoomResponse,
   type GetGroupResponse,
   type GetPlansResponse,
   type GroupView,
+  type JoinRoomRequest,
+  type JoinRoomResponse,
   type LiveView,
   type MemberSummary,
+  type MyRoomsResponse,
   type PlanSet,
   type RecordBookingRequest,
   type RespondRequest,
+  type RoomView,
   type SignalRequest,
   type SubmitMemberRequest,
   type SubmitMemberResponse,
@@ -22,6 +30,7 @@ import liveActFixture from "@contracts/fixtures/live_act.json";
 import liveWatchFixture from "@contracts/fixtures/live_watch.json";
 import plansInfeasibleFixture from "@contracts/fixtures/plans_infeasible.json";
 import plansReadyFixture from "@contracts/fixtures/plans_ready.json";
+import roomFixture from "@contracts/fixtures/room.json";
 import { ApiError } from "./errors";
 
 declare global {
@@ -66,7 +75,13 @@ interface MockState {
   liveWatch: LiveView;
   liveAct: LiveView;
   planTimer: number | null;
+  rooms: Map<string, RoomView>;
+  codeToGroup: Map<string, string>;
 }
+
+const seededRoom = clone(roomFixture as RoomView);
+const initialRooms = new Map<string, RoomView>([[seededRoom.group.groupId, seededRoom]]);
+const initialCodes = new Map<string, string>([[seededRoom.roomCode, seededRoom.group.groupId]]);
 
 const state: MockState = {
   group: initialGroup,
@@ -77,6 +92,8 @@ const state: MockState = {
   liveWatch: clone(liveWatchFixture as LiveView),
   liveAct: clone(liveActFixture as LiveView),
   planTimer: null,
+  rooms: initialRooms,
+  codeToGroup: initialCodes,
 };
 
 if (typeof window !== "undefined") {
@@ -438,4 +455,103 @@ export async function mockRespondProposal(
   }
   state.liveAct.pendingProposal = null;
   return { recorded: true };
+}
+
+function randomRoomCode(): string {
+  let code = "";
+  for (let i = 0; i < ROOM_CODE_LENGTH; i += 1) {
+    const idx = Math.floor(Math.random() * ROOM_CODE_ALPHABET.length);
+    code += ROOM_CODE_ALPHABET[idx];
+  }
+  return code;
+}
+
+function istDateEpoch(dateStr: string): number {
+  return Math.floor(new Date(`${dateStr}T00:00:00+05:30`).getTime() / 1000);
+}
+
+export async function mockCreateRoom(req: CreateRoomRequest): Promise<CreateRoomResponse> {
+  await wait();
+  const startEpoch = istDateEpoch(req.tripStart);
+  const endEpoch = istDateEpoch(req.tripEnd);
+  if (!Number.isFinite(startEpoch) || !Number.isFinite(endEpoch) || endEpoch < startEpoch) {
+    throw new ApiError(400, "tripEnd must be on or after tripStart");
+  }
+
+  let roomCode = randomRoomCode();
+  while (state.codeToGroup.has(roomCode)) {
+    roomCode = randomRoomCode();
+  }
+  const groupId = Math.random().toString(16).slice(2, 10).padEnd(8, "0");
+  const now = Math.floor(Date.now() / 1000);
+
+  const newRoom: RoomView = {
+    group: {
+      groupId,
+      name: req.name.trim(),
+      destination: "GOA",
+      arriveFromEpoch: startEpoch,
+      arriveToEpoch: endEpoch,
+      meetupTargetEpoch: endEpoch,
+      quorum: 0,
+      deadlineEpoch: null,
+      status: "COLLECTING",
+      organiserName: "Rohan",
+      currentPlanSet: null,
+      lockedChoice: null,
+      createdAt: now,
+    },
+    roomCode,
+    tripStartEpoch: startEpoch,
+    tripEndEpoch: endEpoch,
+    budgetPerPerson: req.budgetPerPerson,
+    chatPhase: "INTERVIEW",
+    currentProposal: null,
+    members: [
+      {
+        memberId: "rohan",
+        name: "Rohan",
+        origin: "DEL",
+        status: "SUBMITTED",
+        version: now,
+        finalized: false,
+      },
+    ],
+    me: "rohan",
+  };
+  state.rooms.set(groupId, newRoom);
+  state.codeToGroup.set(roomCode, groupId);
+  return { groupId, roomCode };
+}
+
+export async function mockJoinRoom(req: JoinRoomRequest): Promise<JoinRoomResponse> {
+  await wait();
+  const code = req.roomCode.trim().toUpperCase();
+  const groupId = state.codeToGroup.get(code);
+  if (!groupId) {
+    throw new ApiError(404, "unknown room code");
+  }
+  const room = state.rooms.get(groupId);
+  if (!room) {
+    throw new ApiError(404, "unknown room code");
+  }
+  return { groupId, memberId: room.me };
+}
+
+export async function mockGetMyRooms(): Promise<MyRoomsResponse> {
+  await wait();
+  const rooms = Array.from(state.rooms.values()).map((r) => ({
+    groupId: r.group.groupId,
+    name: r.group.name,
+    roomCode: r.roomCode,
+    chatPhase: r.chatPhase,
+    memberId: r.me,
+  }));
+  return { rooms };
+}
+
+export async function mockGetRoom(groupId: string): Promise<RoomView> {
+  await wait();
+  const room = state.rooms.get(groupId) ?? seededRoom;
+  return clone(room);
 }

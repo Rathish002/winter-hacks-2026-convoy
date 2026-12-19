@@ -89,6 +89,8 @@ Weather is **live** (Open-Meteo).
 | [Pydantic](https://github.com/pydantic/pydantic) (capture schema; installed with Strands) | MIT |
 | [Leaflet](https://leafletjs.com/) | BSD-2-Clause |
 | [React Leaflet](https://react-leaflet.js.org/) | Hippocratic-2.1 |
+| [Mantine](https://mantine.dev/) (`@mantine/core`, `@mantine/hooks`, `@mantine/notifications`) | MIT |
+| [AWS Amplify JS & UI](https://ui.docs.amplify.aws/) (`aws-amplify`, `@aws-amplify/ui-react`) | Apache-2.0 |
 
 Weather data: [Open-Meteo](https://open-meteo.com/).
 
