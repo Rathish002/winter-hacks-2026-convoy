@@ -226,7 +226,9 @@ def parse_availability(text: str, asked: bool, room: dict) -> dict | None:
             continue
         before = re.split(r"[,.;]|\bso\b|\bbut\b|\band\b", t[max(0, m.start() - 40):m.start()])[-1]
         after = t[m.end():m.end() + 15]
-        if re.search(r"\b(work|working|office|busy|exam|meeting|can'?t|cannot|not free|not available|unavailable)\b", before):
+        if re.search(r"\b(can'?t|cannot|won'?t|not|no)\b[^,.;]{0,20}\bbefore\b", before):
+            earliest.append(_epoch(d))                     # "can't leave before the 26th" = earliest the 26th
+        elif re.search(r"\b(work|working|office|busy|exam|meeting|can'?t|cannot|not free|not available|unavailable)\b", before):
             if _epoch(d) <= mid:
                 earliest.append(_epoch(d + timedelta(days=1)))
         elif re.search(r"\bafter\b", before):
