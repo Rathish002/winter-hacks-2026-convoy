@@ -1,0 +1,332 @@
+{
+ "messages": [
+  {
+   "msgId": "1797683400123-0000",
+   "ts": 1797683400,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "welcome",
+   "text": "Hi Rohan! Rathish created 'NYE in Goa': Goa, Thu 24 – Sun 27 Dec, about ₹5,000 each. I'll ask a few quick questions so we can plan a trip that works for everyone.",
+   "data": null
+  },
+  {
+   "msgId": "1797683401123-0001",
+   "ts": 1797683401,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "question",
+   "text": "Which city will you start from?",
+   "data": {
+    "slot": "origin",
+    "choices": [
+     "Delhi",
+     "Kolkata",
+     "Mumbai",
+     "Bengaluru",
+     "Hyderabad",
+     "Chennai"
+    ]
+   }
+  },
+  {
+   "msgId": "1797683440123-0002",
+   "ts": 1797683440,
+   "channel": "private:rohan",
+   "author": "rohan",
+   "kind": "text",
+   "text": "Delhi",
+   "data": null
+  },
+  {
+   "msgId": "1797683442123-0003",
+   "ts": 1797683442,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "question",
+   "text": "How would you like to travel?",
+   "data": {
+    "slot": "modes",
+    "choices": [
+     "Flight",
+     "Train",
+     "Bus",
+     "Any"
+    ]
+   }
+  },
+  {
+   "msgId": "1797683480123-0004",
+   "ts": 1797683480,
+   "channel": "private:rohan",
+   "author": "rohan",
+   "kind": "text",
+   "text": "Only trains, budget is tight",
+   "data": null
+  },
+  {
+   "msgId": "1797683482123-0005",
+   "ts": 1797683482,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "question",
+   "text": "Got it, trains only. What's the most you can spend on the journey to Goa? The room suggests about ₹5,000.",
+   "data": {
+    "slot": "budget",
+    "choices": [
+     "₹3,000",
+     "₹5,000",
+     "₹7,000"
+    ]
+   }
+  },
+  {
+   "msgId": "1797683520123-0006",
+   "ts": 1797683520,
+   "channel": "private:rohan",
+   "author": "rohan",
+   "kind": "text",
+   "text": "3000 max",
+   "data": null
+  },
+  {
+   "msgId": "1797683522123-0007",
+   "ts": 1797683522,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "question",
+   "text": "Which days can you travel? The trip runs Thu 24 – Sun 27 Dec.",
+   "data": {
+    "slot": "availability"
+   }
+  },
+  {
+   "msgId": "1797683570123-0008",
+   "ts": 1797683570,
+   "channel": "private:rohan",
+   "author": "rohan",
+   "kind": "text",
+   "text": "I have work on the 24th, so I can leave on the 25th",
+   "data": null
+  },
+  {
+   "msgId": "1797683572123-0009",
+   "ts": 1797683572,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "question",
+   "text": "Okay, leaving on Fri 25 Dec or later. Is an overnight journey fine for you?",
+   "data": {
+    "slot": "noOvernight",
+    "choices": [
+     "Overnight is fine",
+     "Prefer no overnight"
+    ]
+   }
+  },
+  {
+   "msgId": "1797683600123-000a",
+   "ts": 1797683600,
+   "channel": "private:rohan",
+   "author": "rohan",
+   "kind": "text",
+   "text": "Overnight is fine",
+   "data": null
+  },
+  {
+   "msgId": "1797683605123-000b",
+   "ts": 1797683605,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "summary",
+   "text": "Here's what I understood: from Delhi, trains only, up to ₹3,000, leaving Fri 25 Dec or later, overnight is fine. If things go badly you could fly or stretch the budget by 15%.",
+   "data": {
+    "member": {
+     "memberId": "rohan",
+     "name": "Rohan",
+     "origin": "DEL",
+     "budget": 3000,
+     "hard": {
+      "modes": [
+       "train"
+      ],
+      "noOvernight": false,
+      "earliestDepart": 1798137000
+     },
+     "soft": {
+      "weights": {
+       "cost": 60,
+       "time": 20,
+       "comfort": 20
+      }
+     },
+     "relaxable": [
+      "modes+flight",
+      "budget+15%"
+     ],
+     "status": "SUBMITTED",
+     "version": 1797683820
+    },
+    "choices": [
+     "Looks right",
+     "Change something"
+    ]
+   }
+  },
+  {
+   "msgId": "1797683630123-000c",
+   "ts": 1797683630,
+   "channel": "private:rohan",
+   "author": "rohan",
+   "kind": "text",
+   "text": "Looks right",
+   "data": null
+  },
+  {
+   "msgId": "1797683632123-000d",
+   "ts": 1797683632,
+   "channel": "private:rohan",
+   "author": "agent",
+   "kind": "system",
+   "text": "Thanks! Waiting for Sana to finish.",
+   "data": null
+  },
+  {
+   "msgId": "1797684000123-000e",
+   "ts": 1797684000,
+   "channel": "group",
+   "author": "agent",
+   "kind": "system",
+   "text": "Everyone has shared their preferences. Here's the group:",
+   "data": null
+  },
+  {
+   "msgId": "1797684001123-000f",
+   "ts": 1797684001,
+   "channel": "group",
+   "author": "agent",
+   "kind": "summary",
+   "text": "Rathish: Chennai, flight or train, ₹7,000. Rohan: Delhi, train only, ₹3,000, from Fri 25 Dec. Sana: Hyderabad, train or bus, ₹1,600, no overnight.",
+   "data": {
+    "members": [
+     {
+      "memberId": "rathish",
+      "name": "Rathish",
+      "origin": "MAA",
+      "modes": [
+       "flight",
+       "train"
+      ],
+      "budget": 7000,
+      "noOvernight": false
+     },
+     {
+      "memberId": "rohan",
+      "name": "Rohan",
+      "origin": "DEL",
+      "modes": [
+       "train"
+      ],
+      "budget": 3000,
+      "earliestDepart": 1798137000,
+      "noOvernight": false
+     },
+     {
+      "memberId": "sana",
+      "name": "Sana",
+      "origin": "HYD",
+      "modes": [
+       "train",
+       "bus"
+      ],
+      "budget": 1600,
+      "noOvernight": true
+     }
+    ]
+   }
+  },
+  {
+   "msgId": "1797684900123-0010",
+   "ts": 1797684900,
+   "channel": "group",
+   "author": "agent",
+   "kind": "text",
+   "text": "Right now no plan gets all three of you to Goa together: Sana's daytime options from Hyderabad arrive too far from the others. One small change would make it work. I've messaged the person privately.",
+   "data": null
+  },
+  {
+   "msgId": "1797684905123-0011",
+   "ts": 1797684905,
+   "channel": "private:sana",
+   "author": "agent",
+   "kind": "suggestion",
+   "text": "If you're okay with an overnight train from Hyderabad, everyone can arrive together on Sat 26 Dec. It stays within your ₹1,600 budget. Would that work for you?",
+   "data": {
+    "offerIndex": 0,
+    "concession": "noOvernight",
+    "choice": "offer:0",
+    "choices": [
+     "Yes, that works",
+     "No, I'd rather not"
+    ]
+   }
+  },
+  {
+   "msgId": "1797685000123-0012",
+   "ts": 1797685000,
+   "channel": "private:sana",
+   "author": "sana",
+   "kind": "text",
+   "text": "Yes, that works",
+   "data": null
+  },
+  {
+   "msgId": "1797685002123-0013",
+   "ts": 1797685002,
+   "channel": "group",
+   "author": "agent",
+   "kind": "text",
+   "text": "Sana agreed to an overnight train, so everyone now arrives in Goa within about 2 hours of each other on Sat 26 Dec. Does this plan work for you all?",
+   "data": null
+  },
+  {
+   "msgId": "1797685100123-0014",
+   "ts": 1797685100,
+   "channel": "group",
+   "author": "rathish",
+   "kind": "text",
+   "text": "Works for me 👍",
+   "data": null
+  },
+  {
+   "msgId": "1797685160123-0015",
+   "ts": 1797685160,
+   "channel": "group",
+   "author": "rohan",
+   "kind": "text",
+   "text": "ok fine, train on the 25th is good",
+   "data": null
+  },
+  {
+   "msgId": "1797685200123-0016",
+   "ts": 1797685200,
+   "channel": "group",
+   "author": "sana",
+   "kind": "text",
+   "text": "yes ok",
+   "data": null
+  },
+  {
+   "msgId": "1797685202123-0017",
+   "ts": 1797685202,
+   "channel": "group",
+   "author": "agent",
+   "kind": "finalize",
+   "text": "Everyone's on board 🎉 Press FINALIZE to lock the trip.",
+   "data": {
+    "planSetId": "c2d3e4f5-1797684900",
+    "choice": "offer:0"
+   }
+  }
+ ],
+ "chatPhase": "FINALIZING"
+}

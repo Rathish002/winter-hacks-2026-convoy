@@ -1,4 +1,4 @@
-# Converge integration contracts (v1.1)
+# Converge integration contracts (v2)
 
 This file is the single source of truth for every shape that crosses a module boundary.
 `types.ts` (frontend) and `backend/layers/common/converge_common/models.py` (backend) mirror it.
@@ -21,7 +21,7 @@ Conventions
 | `Mode` | `flight`, `train`, `bus` |
 | `Relaxation` | `noOvernight`, `budget+15%`, `modes+flight`, `modes+bus`, `modes+train` |
 | `GroupStatus` | `COLLECTING`, `PLANNING`, `PLANS_READY`, `STALE_PLANS`, `PLANNING_FAILED`, `LOCKED`, `TRAVELLING`, `ARRIVED` |
-| `MemberStatus` | `SUBMITTED`, `NEEDS_INFO` |
+| `MemberStatus` | `SUBMITTED`, `NEEDS_INFO`, `INTERVIEWING` (v2, rooms only) |
 | `PlanLabel` | `tightest`, `cheapest`, `safest`, `fairest` |
 | `JourneyStatus` | `PLANNED`, `BOOKED`, `TRAVELLING`, `REPLANNED`, `ARRIVED`, `CANCELLED` |
 | `SignalType` | `gps`, `checkin`, `official`, `arrived`, `cancelled` |
@@ -256,3 +256,103 @@ Core functions read env `FOG_MODE` = `live` (default) or `demo`. In `demo`, fog 
 `fixtures/fog_scenario.json` (uploaded by the seed script to S3 `data/fog_scenario.json`) → `fogOverride[hubCode]` = list of `{ "fromLocal": "HH:MM", "toLocal": "HH:MM", "fog": 0..1 }`
 (IST, applied every day). In `live`: METAR for the next 2 h where `metarIcao` exists, else Open-Meteo hourly visibility,
 else `fogNightBaseline`. Fog level = clamp((2000 − visibility m) / 1800, 0, 1).
+
+---------------------------------------------------------------------------------------------------
+## 8. v2 — Login, rooms and the chat-first planner
+
+Additive: §1–§7 stay valid and the old flow (`POST /groups`, invite links, forms, votes) keeps working.
+A **room** is a Group that has `roomCode` and `chatPhase`; a group without `chatPhase` is a v1 group.
+Owners: auth, REST and UI = Vimal (V6/V7); interview and mediator agents = Rathish (R6/R7).
+
+### 8.1 Auth
+Cognito User Pool (email sign-in). The new `/rooms/**` and `/me/**` routes use a Cognito authorizer:
+header `Authorization: Bearer <idToken>`. The caller is the token's `sub`, `name` (fallback: email local part) and `email`.
+Old routes keep `X-Invite-Token`; `/confirm` stays unauthenticated. A caller who is not a member of the room gets 403.
+
+### 8.2 Enums and constants
+| Name | Values |
+|---|---|
+| `ChatPhase` | `INTERVIEW`, `GROUP_CHAT`, `FINALIZING`, `LOCKED` |
+| `MessageKind` | `text`, `welcome`, `question`, `summary`, `suggestion`, `finalize`, `system` |
+| `Stance` | `OK`, `NOT_OK`, `UNKNOWN` |
+| `InterviewSlot` | `origin`, `modes`, `budget`, `availability`, `noOvernight` (mandatory, asked in this order); `weights`, `relaxable` (optional) |
+| Room code | 6 chars from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), shown and stored upper-case |
+| Limits | chat text max 1000 chars; trip length 1–10 days; max 12 members per room |
+
+Chat phase transitions (only these): `INTERVIEW → GROUP_CHAT` (last member SUBMITTED, agent, conditional write);
+`GROUP_CHAT → FINALIZING` (every stance OK on `currentProposal`, agent); `FINALIZING → GROUP_CHAT` (someone turns NOT_OK
+or a constraint changes, agent; FINALIZE# items are cleared); `FINALIZING → LOCKED` (every member finalized, API).
+
+### 8.3 Room fields on META (`GROUP#<groupId>`, SK `META`)
+New: `roomCode`, `tripStartEpoch`, `tripEndEpoch` (00:00 IST of the start/end date), `budgetPerPerson` (int INR),
+`chatPhase`, `currentProposal` = `{ "planSetId", "choice" }` | null (choice = PlanLabel | `offer:<i>`), `organiserSub`.
+On create the API also sets the v1 fields so the engine is unchanged: `arriveFromEpoch = tripStartEpoch`,
+`arriveToEpoch = tripEndEpoch` (everyone arrives by the start of the last day), `meetupTargetEpoch = arriveToEpoch`
+(replaced by the plan's target on lock, as in v1), `quorum = 0` (= all members), `destination = "GOA"` (mock timetables
+only cover Goa), `status = COLLECTING`, `organiserName` = creator's name, no `inviteToken` needed.
+
+### 8.4 New items
+| PK | SK | Item | Writer | Readers |
+|---|---|---|---|---|
+| `ROOMCODE#<code>` | `META` | `{ groupId }` (conditional put, retry on collision) | API | API |
+| `USER#<sub>` | `ROOM#<groupId>` | `{ groupId, memberId, name, roomCode, joinedAt }` | API | API |
+| `GROUP#<g>` | `MEMBER#<m>` | v1 Member + `userSub`; status `INTERVIEWING` on join, `SUBMITTED` when the interview is confirmed | API (join), agent R6 (prefs) | all |
+| `GROUP#<g>` | `MSG#<msgId>` | ChatMessage (TTL 14 d) | API (user messages), agent R6/R7 (agent messages) | API |
+| `GROUP#<g>` | `INTERVIEW#<m>` | Interview state | agent R6 | agent |
+| `GROUP#<g>` | `STANCE#<m>` | Stance | agent R7 | agent, API (finalize check) |
+| `GROUP#<g>` | `FINALIZE#<m>` | `{ at, proposal: { planSetId, choice } }` | API | API, agent (clears on FINALIZING → GROUP_CHAT) |
+
+`memberId` in rooms = slug of the token name, made unique in the room with `-2`, `-3`, … The same `sub` always gets the same memberId.
+`msgId` = `<epoch ms, 13 digits>-<rand4 hex>` (sorts by time); SK `MSG#<msgId>`.
+
+### 8.5 Shapes
+```json
+ChatMessage = { "msgId": "1797683400123-a1f3", "ts": 1797683400, "channel": "group" | "private:<memberId>",
+                "author": "<memberId>" | "agent", "kind": MessageKind, "text": "…", "data": object | null }
+Interview   = { "slots": { "origin"?: CityCode, "modes"?: [Mode], "budget"?: int, "earliestDepart"?: epoch,
+                           "latestArrive"?: epoch, "noOvernight"?: bool, "weights"?: Weights, "relaxable"?: [Relaxation] },
+                "missing": [InterviewSlot], "done": bool, "turns": int, "lastAnsweredMsgId": string | null }
+Stance      = { "stance": Stance, "proposal": { "planSetId", "choice" }, "reason": "…", "at": epoch }
+```
+`data` by kind: `question` → `{ "slot": InterviewSlot, "choices"?: [string] }` (quick-reply chips; a click sends the chip text);
+`summary` (private) → `{ "member": Member }` + `choices: ["Looks right", "Change something"]`;
+`summary` (group) → `{ "members": [{ memberId, name, origin, modes, budget, earliestDepart?, latestArrive?, noOvernight }] }`;
+`suggestion` (private only) → `{ "offerIndex": int | null, "concession": Relaxation | null, "choice": PlanLabel | "offer:<i>" | null, "choices"?: [string] }`;
+`finalize` (group only) → `{ "planSetId", "choice" }`; other kinds → `null`.
+Private channels are readable only by their member; the API resolves `channel=private` to the caller's own memberId.
+
+### 8.6 REST (owner Vimal) — JSON, CORS `*`, errors as §4
+| # | Method & path | Request body | 2xx response |
+|---|---|---|---|
+| 12 | `POST /rooms` | `{ name, destination?="GOA", tripStart: "YYYY-MM-DD", tripEnd: "YYYY-MM-DD", budgetPerPerson }` | 201 `{ groupId, roomCode }` (creator auto-joins) |
+| 13 | `POST /rooms/join` | `{ roomCode }` | 200 `{ groupId, memberId }` · 404 unknown code · 409 chatPhase ≠ INTERVIEW or room full |
+| 14 | `GET /me/rooms` | – | 200 `{ rooms: [{ groupId, name, roomCode, chatPhase, memberId }] }` |
+| 15 | `GET /rooms/{groupId}` | – | 200 `RoomView` |
+| 16 | `GET /rooms/{groupId}/messages?channel=group\|private&since=<msgId>` | – | 200 `{ messages: ChatMessage[] (oldest first, max 100, msgId > since), chatPhase }` |
+| 17 | `POST /rooms/{groupId}/messages` | `{ channel: "group" \| "private", text }` | 202 `{ msgId }` · 409 `group` during INTERVIEW |
+| 18 | `POST /rooms/{groupId}/finalize` | `{}` | 200 `{ finalizedBy: memberId[], of, locked }` · 409 chatPhase ≠ FINALIZING |
+
+`RoomView`
+```json
+{ "group": GroupView, "roomCode": "K7M2QX", "tripStartEpoch": 1798050600, "tripEndEpoch": 1798309800,
+  "budgetPerPerson": 5000, "chatPhase": "INTERVIEW", "currentProposal": null,
+  "members": [ MemberSummary + { "finalized": false } ], "me": "rohan" }
+```
+Finalize: the API writes `FINALIZE#<caller>` with the current proposal. When every member has a FINALIZE# for the same
+`currentProposal`, the API locks with `choice` through the v1 lock path (PrepareTravelFunction + monitor schedule, §5),
+sets `status = LOCKED` and `chatPhase = LOCKED` (conditional write, so it happens once). The UI then opens `/g/<groupId>/trip`.
+
+### 8.7 API → AgentFunction (async, `InvocationType=Event`; the API never waits)
+| When | Event |
+|---|---|
+| after join, and after each `private` message while the caller's status is `INTERVIEWING` | `{ "mode": "interview", "groupId", "memberId" }` |
+| after each `group` message, and each `private` message once the caller is `SUBMITTED` | `{ "mode": "chat_turn", "groupId", "memberId", "msgId" }` |
+| end of PlanningStateMachine for a room (after Mediator) | `{ "mode": "plans_ready", "groupId", "planSetId" }` (R7, Rathish's state machine) |
+The agent replies only by writing ChatMessages (and MEMBER / INTERVIEW# / STANCE# / META.chatPhase / META.currentProposal).
+The agent starts PlanningStateMachine itself when the last member submits (`{ groupId, runId }`, as §5).
+Events may repeat or arrive out of order: the agent answers each user msgId at most once.
+
+### 8.8 Environment variables (v2)
+API: `USER_POOL_ID` (authorizer), plus the v1 set. Agent: `PLANNING_SM_ARN` (new for the agent).
+Frontend: `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID`. With `VITE_USE_MOCKS=true` login is skipped (fake user) and
+`/rooms/**` serves `fixtures/room.json` and `fixtures/messages.json` (filter by `channel`).
