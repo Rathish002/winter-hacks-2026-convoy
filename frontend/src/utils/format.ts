@@ -24,6 +24,18 @@ const istAxisFormatter = new Intl.DateTimeFormat("en-IN", {
   hour12: false,
 });
 
+const istDateOnlyFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+export function formatIstDate(epochSec: number): string {
+  return istDateOnlyFormatter.format(new Date(epochSec * 1000));
+}
+
 const inrFormatter = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 0,
 });

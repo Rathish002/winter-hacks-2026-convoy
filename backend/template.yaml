@@ -88,15 +88,56 @@ Resources:
     Properties:
       DisplayName: Converge trip alerts
 
+  # ---------------------------------------------------------------- Auth (v2 Cognito)
+  ConvergeUserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Delete
+    Properties:
+      UserPoolName: !Sub converge-users-${StageName}
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "OFF"
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+        - Name: name
+          Required: false
+          Mutable: true
+
+  ConvergeUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub converge-web-${StageName}
+      UserPoolId: !Ref ConvergeUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+
   # ---------------------------------------------------------------- API
   ConvergeApi:
     Type: AWS::Serverless::Api
     Properties:
       StageName: !Ref StageName
       TracingEnabled: true
+      Auth:
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !GetAtt ConvergeUserPool.Arn
       Cors:
         AllowOrigin: "'*'"
-        AllowHeaders: "'Content-Type,X-Invite-Token'"
+        AllowHeaders: "'Content-Type,X-Invite-Token,Authorization'"
         AllowMethods: "'GET,POST,PUT,OPTIONS'"
       MethodSettings:
         - ResourcePath: "/*"
@@ -117,6 +158,7 @@ Resources:
           SCHEDULE_GROUP: !Ref MonitorScheduleGroup
           AGENT_FUNCTION_NAME: !Ref AgentFunction
           PREPARE_TRAVEL_FUNCTION_NAME: !Ref PrepareTravelFunction
+          USER_POOL_ID: !Ref ConvergeUserPool
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - StepFunctionsExecutionPolicy: { StateMachineName: !GetAtt PlanningStateMachine.Name }
@@ -147,6 +189,10 @@ Resources:
         GetLive:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/live", Method: GET } }
         RespondProposal: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/proposals/{proposalId}/respond", Method: POST } }
         Confirm:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/confirm", Method: GET } }
+        CreateRoom:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms", Method: POST, Auth: { Authorizer: CognitoAuth } } }
+        JoinRoom:        { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/join", Method: POST, Auth: { Authorizer: CognitoAuth } } }
+        MyRooms:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/me/rooms", Method: GET, Auth: { Authorizer: CognitoAuth } } }
+        GetRoom:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/{groupId}", Method: GET, Auth: { Authorizer: CognitoAuth } } }
 
   # >>> CORE & AGENT FUNCTIONS (Rathish)
   # ---------------------------------------------------------------- Agents (Strands + Bedrock)
@@ -417,3 +463,7 @@ Outputs:
     Value: !Ref PlanningStateMachine
   MonitorStateMachineArn:
     Value: !Ref MonitorStateMachine
+  UserPoolId:
+    Value: !Ref ConvergeUserPool
+  UserPoolClientId:
+    Value: !Ref ConvergeUserPoolClient

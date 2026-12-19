@@ -1,11 +1,17 @@
 import type {
   CreateGroupRequest,
   CreateGroupResponse,
+  CreateRoomRequest,
+  CreateRoomResponse,
   GetGroupResponse,
   GetPlansResponse,
+  JoinRoomRequest,
+  JoinRoomResponse,
   LiveView,
+  MyRoomsResponse,
   RecordBookingRequest,
   RespondRequest,
+  RoomView,
   SignalRequest,
   StartPlanningResponse,
   SubmitMemberRequest,
@@ -13,13 +19,18 @@ import type {
   VoteRequest,
   VoteResponse,
 } from "@contracts/types";
+import { getIdToken } from "../auth";
 import { getSession } from "../session";
 import { ApiError } from "./errors";
 import {
   mockCreateGroup,
+  mockCreateRoom,
   mockGetGroup,
   mockGetLive,
+  mockGetMyRooms,
   mockGetPlans,
+  mockGetRoom,
+  mockJoinRoom,
   mockRecordBooking,
   mockRespondProposal,
   mockSendSignal,
@@ -51,12 +62,23 @@ function parseErrorPayload(raw: unknown): { error: string; details?: unknown } {
 
 async function request<T>(
   path: string,
-  options: { method: "GET" | "POST" | "PUT"; groupId?: string; body?: unknown }
+  options: {
+    method: "GET" | "POST" | "PUT";
+    groupId?: string;
+    auth?: "invite" | "cognito";
+    body?: unknown;
+  }
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (options.groupId) {
+  if (options.auth === "cognito") {
+    const idToken = await getIdToken();
+    if (!idToken) {
+      throw new ApiError(401, "Please sign in to continue.");
+    }
+    headers.Authorization = `Bearer ${idToken}`;
+  } else if (options.groupId) {
     const session = getSession(options.groupId);
     if (session?.token) {
       headers["X-Invite-Token"] = session.token;
@@ -196,5 +218,47 @@ export function respondProposal(
     method: "POST",
     groupId,
     body: req,
+  });
+}
+
+export function createRoom(req: CreateRoomRequest): Promise<CreateRoomResponse> {
+  if (USE_MOCKS) {
+    return mockCreateRoom(req);
+  }
+  return request<CreateRoomResponse>("/rooms", {
+    method: "POST",
+    auth: "cognito",
+    body: req,
+  });
+}
+
+export function joinRoom(req: JoinRoomRequest): Promise<JoinRoomResponse> {
+  if (USE_MOCKS) {
+    return mockJoinRoom(req);
+  }
+  return request<JoinRoomResponse>("/rooms/join", {
+    method: "POST",
+    auth: "cognito",
+    body: req,
+  });
+}
+
+export function getMyRooms(): Promise<MyRoomsResponse> {
+  if (USE_MOCKS) {
+    return mockGetMyRooms();
+  }
+  return request<MyRoomsResponse>("/me/rooms", {
+    method: "GET",
+    auth: "cognito",
+  });
+}
+
+export function getRoom(groupId: string): Promise<RoomView> {
+  if (USE_MOCKS) {
+    return mockGetRoom(groupId);
+  }
+  return request<RoomView>(`/rooms/${groupId}`, {
+    method: "GET",
+    auth: "cognito",
   });
 }
