@@ -237,7 +237,8 @@ Resources:
         Variables:
           FOG_MODE: !Ref FogMode
       Policies:
-        - DynamoDBReadPolicy: { TableName: !Ref ConvergeTable }
+        # Crud, not Read: writes ASSESS#<epoch> and the shared FOGCACHE#<yyyymmddhh> item
+        - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
 
   AlertPolicyFunction:
