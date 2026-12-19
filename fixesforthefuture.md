@@ -130,3 +130,19 @@ Fix:
   fog -> risk mapping as the planning WeatherRisk step (R2), before the Monte Carlo.
 - Taxi: fog along the road at departure -> extra minutes via fog_delay_rate (or lower kmPerHour at night in fog).
 - Tests: dense fog at BDQ at 15:30 -> flight pOnTime drops and stay/taxi can win; clear -> unchanged.
+
+## 7. Multi-leg journeys and missed connections
+**Raised by Rathish, 19 Dec.** Today every journey is ONE direct option (e.g. one DEL→Madgaon train). There is no
+"train 1 → change at hub → train 2", so a missed connection is never detected or replanned. Backups
+(`compute_backups`) only start from the origin, before departure; mid-trip rescue is `reroute_options`, which can only
+leave the CURRENT train at a hub ahead and continue by flight or taxi.
+
+Fix:
+- Contract: Option/Journey get `legs: [ {mode, from, to, depart, arrive, optionId} ]` (a direct trip = 1 leg); mock
+  data adds connecting itineraries (e.g. CCU→BOM train + BOM→Madgaon train) with a layover.
+- Risk: P(miss connection) = P(arrival delay of leg k > layover − min transfer time) from the leg-k forecast (normal
+  approx, as pMiss today); the journey's arrival distribution = later leg's, or the fallback's if missed.
+- Monitor: forecast leg by leg; when P(miss connection) crosses the alert thresholds, `reroute_options` is run from the
+  connection hub: next train on the same link, a flight from the hub's airport, or a taxi; "stay" means the later train.
+- Tests: 2-leg itinerary, 3 h fog delay on leg 1 vs 90 min layover → ACT before arriving at the hub, alternative =
+  flight from the hub airport.
