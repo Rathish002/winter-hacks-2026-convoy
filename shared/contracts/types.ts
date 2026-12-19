@@ -1,4 +1,4 @@
-// Converge contracts v1.1 — mirrors shared/contracts/CONTRACTS.md. Do not edit without a contracts/* PR.
+// Converge contracts v2 — mirrors shared/contracts/CONTRACTS.md. Do not edit without a contracts/* PR.
 // Times are epoch seconds (UTC); money is integer INR; durations are seconds unless named *Min.
 
 export type CityCode = "DEL" | "CCU" | "BOM" | "BLR" | "HYD" | "MAA";
@@ -7,7 +7,7 @@ export type Relaxation = "noOvernight" | "budget+15%" | "modes+flight" | "modes+
 export type GroupStatus =
   | "COLLECTING" | "PLANNING" | "PLANS_READY" | "STALE_PLANS" | "PLANNING_FAILED"
   | "LOCKED" | "TRAVELLING" | "ARRIVED";
-export type MemberStatus = "SUBMITTED" | "NEEDS_INFO";
+export type MemberStatus = "SUBMITTED" | "NEEDS_INFO" | "INTERVIEWING";   // INTERVIEWING: v2 rooms only
 export type PlanLabel = "tightest" | "cheapest" | "safest" | "fairest";
 export type JourneyStatus = "PLANNED" | "BOOKED" | "TRAVELLING" | "REPLANNED" | "ARRIVED" | "CANCELLED";
 export type SignalType = "gps" | "checkin" | "official" | "arrived" | "cancelled";
@@ -130,3 +130,51 @@ export interface Hub {
   code: string; name: string; lat: number; lon: number; progress: number; airport: string | null; metarIcao: string | null;
   roadKmToGoa: number; transferMinToAirport: number | null; fogZone: "high" | "medium" | "low";
 }
+
+// ---------------------------------------------------------------- v2 rooms, login and chat (CONTRACTS.md §8)
+export type ChatPhase = "INTERVIEW" | "GROUP_CHAT" | "FINALIZING" | "LOCKED";
+export type MessageKind = "text" | "welcome" | "question" | "summary" | "suggestion" | "finalize" | "system";
+export type Stance = "OK" | "NOT_OK" | "UNKNOWN";
+export type InterviewSlot = "origin" | "modes" | "budget" | "availability" | "noOvernight" | "weights" | "relaxable";
+export type ProposalChoice = PlanLabel | `offer:${number}`;
+export type ChatChannel = "group" | `private:${string}`;
+
+export const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const ROOM_CODE_LENGTH = 6;
+export const CHAT_TEXT_MAX = 1000;
+
+export interface CurrentProposal { planSetId: string; choice: ProposalChoice }
+
+export interface ChatMessage {
+  msgId: string;                 // "<epoch ms 13 digits>-<rand4>", sorts by time
+  ts: number;                    // epoch seconds
+  channel: ChatChannel;
+  author: string;                // memberId or "agent"
+  kind: MessageKind;
+  text: string;
+  data: Record<string, unknown> | null;   // per-kind shapes: CONTRACTS.md §8.5
+}
+
+export interface GroupSummaryEntry {
+  memberId: string; name: string; origin: CityCode; modes: Mode[]; budget: number;
+  earliestDepart?: number; latestArrive?: number; noOvernight: boolean;
+}
+
+export interface RoomMemberSummary extends MemberSummary { finalized: boolean }
+
+export interface RoomView {
+  group: GroupView; roomCode: string; tripStartEpoch: number; tripEndEpoch: number; budgetPerPerson: number;
+  chatPhase: ChatPhase; currentProposal: CurrentProposal | null; members: RoomMemberSummary[]; me: string;
+}
+
+export interface CreateRoomRequest {
+  name: string; destination?: "GOA"; tripStart: string; tripEnd: string; budgetPerPerson: number;   // dates "YYYY-MM-DD"
+}
+export interface CreateRoomResponse { groupId: string; roomCode: string }
+export interface JoinRoomRequest { roomCode: string }
+export interface JoinRoomResponse { groupId: string; memberId: string }
+export interface MyRoomsResponse { rooms: { groupId: string; name: string; roomCode: string; chatPhase: ChatPhase; memberId: string }[] }
+export interface GetMessagesResponse { messages: ChatMessage[]; chatPhase: ChatPhase }
+export interface PostMessageRequest { channel: "group" | "private"; text: string }
+export interface PostMessageResponse { msgId: string }
+export interface FinalizeResponse { finalizedBy: string[]; of: number; locked: boolean }
