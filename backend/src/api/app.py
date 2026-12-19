@@ -12,7 +12,7 @@ from converge_common import store
 CORS_HEADERS = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type,X-Invite-Token",
+    "Access-Control-Allow-Headers": "Content-Type,X-Invite-Token,Authorization",
     "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
 }
 
@@ -108,6 +108,7 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     import groups
     import members
     import planning
+    import rooms
     import travel
     import voting
 
@@ -139,6 +140,10 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         ("GET", "/groups/{groupId}/live"): lambda: travel.get_live(event, p["groupId"]),
         ("POST", "/groups/{groupId}/proposals/{proposalId}/respond"): lambda: travel.respond_proposal(event, p["groupId"], p["proposalId"], body),
         ("GET", "/confirm"): lambda: travel.confirm(event),
+        ("POST", "/rooms"): lambda: rooms.create_room(event, body),
+        ("POST", "/rooms/join"): lambda: rooms.join_room(event, body),
+        ("GET", "/me/rooms"): lambda: rooms.my_rooms(event),
+        ("GET", "/rooms/{groupId}"): lambda: rooms.get_room(event, p["groupId"]),
     }
     fn = routes.get((method, resource))
     return fn() if fn else err(404, "not found")
