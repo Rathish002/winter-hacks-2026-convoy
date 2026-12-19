@@ -1,0 +1,53 @@
+{
+ "group": {
+  "groupId": "c2d3e4f5",
+  "name": "NYE in Goa",
+  "destination": "GOA",
+  "arriveFromEpoch": 1798050600,
+  "arriveToEpoch": 1798309800,
+  "meetupTargetEpoch": 1798309800,
+  "quorum": 0,
+  "deadlineEpoch": null,
+  "status": "PLANS_READY",
+  "organiserName": "Rathish",
+  "currentPlanSet": "c2d3e4f5-1797684900",
+  "lockedChoice": null,
+  "createdAt": 1797682800
+ },
+ "roomCode": "K7M2QX",
+ "tripStartEpoch": 1798050600,
+ "tripEndEpoch": 1798309800,
+ "budgetPerPerson": 5000,
+ "chatPhase": "FINALIZING",
+ "currentProposal": {
+  "planSetId": "c2d3e4f5-1797684900",
+  "choice": "offer:0"
+ },
+ "members": [
+  {
+   "memberId": "rathish",
+   "name": "Rathish",
+   "origin": "MAA",
+   "status": "SUBMITTED",
+   "version": 1797683700,
+   "finalized": true
+  },
+  {
+   "memberId": "rohan",
+   "name": "Rohan",
+   "origin": "DEL",
+   "status": "SUBMITTED",
+   "version": 1797683820,
+   "finalized": false
+  },
+  {
+   "memberId": "sana",
+   "name": "Sana",
+   "origin": "HYD",
+   "status": "SUBMITTED",
+   "version": 1797683940,
+   "finalized": false
+  }
+ ],
+ "me": "rohan"
+}
