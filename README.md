@@ -93,6 +93,9 @@ Weather is **live** (Open-Meteo).
 | [AWS Amplify JS & UI](https://ui.docs.amplify.aws/) (`aws-amplify`, `@aws-amplify/ui-react`) | Apache-2.0 |
 
 Weather data: [Open-Meteo](https://open-meteo.com/).
+Train data: [datameet/railways](https://github.com/datameet/railways) (CC0): real Indian Railways train numbers, stations
+and times to Goa (public snapshot from ~2016-17, so timings may have changed). Running days, fares and seats are
+estimated; flights and buses are realistic mock data (`tools/mockdata/make_mock_data.py --realistic`).
 
 ## AI tools used
 

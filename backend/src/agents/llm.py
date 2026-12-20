@@ -18,10 +18,17 @@ def model_id() -> str:
     return os.environ.get("MODEL_ID", "amazon.nova-lite-v1:0")
 
 
+def bedrock_region() -> str | None:
+    """Optional region for Bedrock calls only (env BEDROCK_REGION; unset = the Lambda's own region). Lets the
+    agents use a model that is enabled in another region without moving the rest of the stack."""
+    return os.environ.get("BEDROCK_REGION") or None
+
+
 def make_agent(system_prompt: str):
     from strands import Agent                      # imported lazily: tests never import Strands
     from strands.models import BedrockModel
-    model = BedrockModel(model_id=model_id(), temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
+    kwargs = {"region_name": bedrock_region()} if bedrock_region() else {}
+    model = BedrockModel(model_id=model_id(), temperature=TEMPERATURE, max_tokens=MAX_TOKENS, **kwargs)
     return Agent(model=model, system_prompt=system_prompt, callback_handler=None)
 
 
@@ -37,7 +44,7 @@ def _log_usage(mode: str, result) -> None:
         usage = dict(getattr(getattr(result, "metrics", None), "accumulated_usage", {}) or {})
     except Exception:                               # noqa: BLE001
         pass
-    print(json.dumps({"msg": "agent_call", "mode": mode, "model": model_id(),
+    print(json.dumps({"msg": "agent_call", "mode": mode, "model": model_id(), "region": bedrock_region(),
                       "inputTokens": usage.get("inputTokens"), "outputTokens": usage.get("outputTokens")}))
 
 

@@ -4,6 +4,7 @@ node_modules/
 dist/
 .env*
 tools/mockdata/data/*.json
+!tools/mockdata/data/rail_goa.json
 .venv/
 CLAUDE.local.md
 .claude/settings.local.json

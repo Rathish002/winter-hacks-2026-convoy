@@ -1,0 +1,699 @@
+{
+ "_source": "datameet/railways (CC0) https://github.com/datameet/railways - real train numbers, stations and times (public snapshot ~2016-17). Running days, fares and seats are ESTIMATED by make_mock_data.py.",
+ "_fetched": "2026-12-20",
+ "trains": [
+  {
+   "number": "10103",
+   "name": "MUMBAI CST - MADGAON Mandovi Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "CSTM",
+   "fromName": "Mumbai Cst",
+   "depart": "06:55",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 710,
+   "distanceKm": 599,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "10111",
+   "name": "MUMBAI CST - MADGAON Konkan Knaya Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "CSTM",
+   "fromName": "Mumbai Cst",
+   "depart": "23:05",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 700,
+   "distanceKm": 599,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12051",
+   "name": "DADAR - MADGAON Jan Shatabdi Exp",
+   "type": "JShtb",
+   "city": "BOM",
+   "fromCode": "DR",
+   "fromName": "Mumbai Dadar Central",
+   "depart": "05:25",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 525,
+   "distanceKm": 590,
+   "classes": [
+    "CC"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12133",
+   "name": "MUMBAI CST - MANGALORE Exp",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "CSTM",
+   "fromName": "Mumbai Cst",
+   "depart": "22:15",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 525,
+   "distanceKm": 591,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12201",
+   "name": "MUMBAI LTT - KOCHUVELI Garib Rath Exp",
+   "type": "GR",
+   "city": "BOM",
+   "fromCode": "LTT",
+   "fromName": "Lokmanya Tilak Term",
+   "depart": "16:55",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 570,
+   "distanceKm": 581,
+   "classes": [
+    "3A",
+    "CC"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12218",
+   "name": "CHANDIGARH - KOCHUVELI Kerala Sampark Kranti Exp",
+   "type": "SKr",
+   "city": "DEL",
+   "fromCode": "NDLS",
+   "fromName": "New Delhi",
+   "depart": "13:45",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 1870,
+   "distanceKm": 2028,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12218",
+   "name": "CHANDIGARH - KOCHUVELI Kerala Sampark Kranti Exp",
+   "type": "SKr",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "12:30",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 505,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12223",
+   "name": "MUM LTT - ERNAKULAM AC Duronto",
+   "type": "Drnt",
+   "city": "BOM",
+   "fromCode": "LTT",
+   "fromName": "Lokmanya Tilak Term",
+   "depart": "20:50",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 442,
+   "distanceKm": 573,
+   "classes": [
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12284",
+   "name": "DELHI H NIZAMUDDIN - ERNAKULAM Duronto Exp",
+   "type": "Drnt",
+   "city": "DEL",
+   "fromCode": "NZM",
+   "fromName": "Delhi H Nizamuddin",
+   "depart": "21:35",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 1653,
+   "distanceKm": 2020,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12284",
+   "name": "DELHI H NIZAMUDDIN - ERNAKULAM Duronto Exp",
+   "type": "Drnt",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "17:49",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 439,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12288",
+   "name": "DEHRADUN - KOCHUVELI SF Express",
+   "type": "SF",
+   "city": "DEL",
+   "fromCode": "ANVT",
+   "fromName": "Anand Vihar Trm",
+   "depart": "12:57",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 1963,
+   "distanceKm": 2035,
+   "classes": [
+    "SL",
+    "3A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12288",
+   "name": "DEHRADUN - KOCHUVELI SF Express",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "12:30",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 550,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12432",
+   "name": "DELHI H NIZAMUDDIN - TRIVANDRUM Rajdhani Exp",
+   "type": "Raj",
+   "city": "DEL",
+   "fromCode": "NZM",
+   "fromName": "Delhi H Nizamuddin",
+   "depart": "11:00",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 1540,
+   "distanceKm": 2019,
+   "classes": [
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12432",
+   "name": "DELHI H NIZAMUDDIN - TRIVANDRUM Rajdhani Exp",
+   "type": "Raj",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "05:10",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 450,
+   "distanceKm": 528,
+   "classes": [
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12450",
+   "name": "CHANDIGARH - MADGAON Goa Sampark Kranti Exp",
+   "type": "SKr",
+   "city": "DEL",
+   "fromCode": "NZM",
+   "fromName": "Delhi H Nizamuddin",
+   "depart": "07:25",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 1790,
+   "distanceKm": 2019,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12450",
+   "name": "CHANDIGARH - MADGAON Goa Sampark Kranti Exp",
+   "type": "SKr",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "05:10",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 485,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12484",
+   "name": "AMRITSAR - KOCHUVELI SF Exp",
+   "type": "SF",
+   "city": "DEL",
+   "fromCode": "NDLS",
+   "fromName": "New Delhi",
+   "depart": "13:45",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 1915,
+   "distanceKm": 2030,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12484",
+   "name": "AMRITSAR - KOCHUVELI SF Exp",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "12:30",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 550,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12618",
+   "name": "NEW DELHI H NIZAMUDDIN - ERNAKULAM Mangala Lakshadweep Exp",
+   "type": "SF",
+   "city": "DEL",
+   "fromCode": "NZM",
+   "fromName": "Delhi H Nizamuddin",
+   "depart": "09:20",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 2045,
+   "distanceKm": 2127,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12618",
+   "name": "NEW DELHI H NIZAMUDDIN - ERNAKULAM Mangala Lakshadweep Exp",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "09:30",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 595,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12619",
+   "name": "MUMBAI LTT - MANGALORE CENT Matsyagandha Exp",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "LTT",
+   "fromName": "Lokmanya Tilak Term",
+   "depart": "15:20",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 605,
+   "distanceKm": 573,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12742",
+   "name": "PATNA - VASCO DA GAMA SF Exp",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "21:55",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 605,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12780",
+   "name": "DELHI H NIZAMUDDIN - VASCO DA GAMA Goa Exp",
+   "type": "SF",
+   "city": "DEL",
+   "fromCode": "NZM",
+   "fromName": "Delhi H Nizamuddin",
+   "depart": "15:05",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 2365,
+   "distanceKm": 2266,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12978",
+   "name": "AJMER - ERNAKULAM Marusagar Exp",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "05:10",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 485,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "12998",
+   "name": "Hapa-Tirunelveli Express",
+   "type": "SF",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "12:30",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 505,
+   "distanceKm": 525,
+   "classes": [
+    "SL",
+    "3A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "16311",
+   "name": "BIKANER - KOCHUVELI Express",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "22:05",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 565,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "16333",
+   "name": "VERAVAL - TRIVANDRUM Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "22:05",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 565,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "16335",
+   "name": "GANDHIDHAM - NAGERCOIL Weekly Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "22:05",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 565,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 1
+  },
+  {
+   "number": "16337",
+   "name": "OKHA - ERNAKULAM Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "22:05",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 565,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "16345",
+   "name": "MUMBAI LTT - TRIVANDRUM Netravati Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "LTT",
+   "fromName": "Lokmanya Tilak Term",
+   "depart": "11:40",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 660,
+   "distanceKm": 581,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "17309",
+   "name": "YESVANTPUR - VASCO DA GAMA Exp",
+   "type": "Exp",
+   "city": "BLR",
+   "fromCode": "YPR",
+   "fromName": "Yesvantpur Jn",
+   "depart": "15:15",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 885,
+   "distanceKm": 682,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "17311",
+   "name": "CHENNAI CENT - VASCO DA GAMA Exp",
+   "type": "Exp",
+   "city": "BLR",
+   "fromCode": "KJM",
+   "fromName": "Krishnarajapuram",
+   "depart": "20:10",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 1010,
+   "distanceKm": 701,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "17311",
+   "name": "CHENNAI CENT - VASCO DA GAMA Exp",
+   "type": "Exp",
+   "city": "MAA",
+   "fromCode": "MAS",
+   "fromName": "Chennai Central",
+   "depart": "14:10",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 1370,
+   "distanceKm": 1069,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "17316",
+   "name": "VELANKANNI - VASCO DA GAMA Weekly Exp",
+   "type": "Exp",
+   "city": "BLR",
+   "fromCode": "KJM",
+   "fromName": "Krishnarajapuram",
+   "depart": "03:00",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 1000,
+   "distanceKm": 701,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 1
+  },
+  {
+   "number": "17603",
+   "name": "Kacheguda-Vasco Prashanti Nilayam",
+   "type": "Exp",
+   "city": "HYD",
+   "fromCode": "KCG",
+   "fromName": "Kacheguda",
+   "depart": "21:00",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 1080,
+   "distanceKm": 829,
+   "classes": [
+    "SL",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "18047",
+   "name": "HOWRAH - VASCO DA GAMA Amravati Exp",
+   "type": "Exp",
+   "city": "CCU",
+   "fromCode": "HWH",
+   "fromName": "Howrah Jn",
+   "depart": "23:30",
+   "toCode": "VSG",
+   "toName": "Vasco Da Gama",
+   "durationMin": 2370,
+   "distanceKm": 2220,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  },
+  {
+   "number": "19260",
+   "name": "BHAVNAGAR - KOCHUVELI Exp",
+   "type": "Exp",
+   "city": "BOM",
+   "fromCode": "PNVL",
+   "fromName": "Panvel",
+   "depart": "22:05",
+   "toCode": "MAO",
+   "toName": "Madgaon",
+   "durationMin": 565,
+   "distanceKm": 528,
+   "classes": [
+    "SL",
+    "3A",
+    "2A"
+   ],
+   "runsPerWeek": 7
+  }
+ ]
+}

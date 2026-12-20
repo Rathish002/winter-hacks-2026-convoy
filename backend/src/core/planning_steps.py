@@ -3,13 +3,18 @@
 GenerateOptions -> WeatherRisk -> Optimize -> IsFeasible -> [Negotiate] -> Mediate (R4) -> MarkPlansReady.
 Each handler gets the Step Functions state, does one job and returns the state with ids/flags added.
 Option lists never travel between states (256 KB payload limit): they live in DynamoDB RUN#<runId>#OPTIONS.
-Timetables/fares are MOCK (S3 data/options.json from tools/mockdata); the fog forecast is LIVE (Open-Meteo).
+Timetables/fares are MOCK (S3 data/options.json from tools/mockdata; with --realistic the train timings are REAL
+datameet/railways data, fares/days estimated); the fog forecast is LIVE (Open-Meteo).
+RUN options above GZIP_OVER bytes are stored gzip-compressed (DynamoDB items max 400 KB); use put/get_run_options.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import urllib.request
 
+import concessions
+import days
 import engine
 from converge_common import models, store
 
@@ -17,6 +22,31 @@ OPTIONS_TTL_DAYS = 14
 PLANSET_TTL_DAYS = 30
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 WEATHER_TIMEOUT_S = 4
+GZIP_OVER = 250_000          # bytes of JSON; a 10-day, 6-city room with the realistic dataset is ~400 KB raw
+
+
+def put_run_options(gid: str, run_id: str, item: dict) -> None:
+    """RUN#<runId>#OPTIONS. Small lists stay plain JSON ({"options": [...]}, as in CONTRACTS.md §3); large ones go
+    into one gzip Binary attribute `optionsGz` so the item stays far below DynamoDB's 400 KB limit."""
+    raw = json.dumps(item["options"]).encode()
+    if len(raw) <= GZIP_OVER:
+        store.put(gid, models.SK.run_options(run_id), item, ttl_days=OPTIONS_TTL_DAYS)
+        return
+    rest = store.to_ddb({k: v for k, v in item.items() if k != "options"})
+    store.table().put_item(Item={"PK": store.pk(gid), "SK": models.SK.run_options(run_id), **rest,
+                                 "optionsGz": gzip.compress(raw), "ttl": store.now() + OPTIONS_TTL_DAYS * 86400})
+
+
+def get_run_options(gid: str, run_id: str) -> dict | None:
+    """-> {"options": [...], ...other keys} for either storage form, or None."""
+    raw = store.table().get_item(Key={"PK": store.pk(gid), "SK": models.SK.run_options(run_id)}).get("Item")
+    if not raw:
+        return None
+    gz = raw.pop("optionsGz", None)
+    item = store.from_ddb(raw)
+    if gz is not None:
+        item["options"] = json.loads(gzip.decompress(bytes(getattr(gz, "value", gz))))
+    return item
 
 
 # ------------------------------------------------------------------ GenerateOptions
@@ -37,7 +67,7 @@ def load_options(event, _ctx):
     origins = {m["origin"] for m in members.values()}
     opts = [o for o in store.load_options()
             if o["origin"] in origins and lo <= o["arrive"] <= hi and o.get("seatsLeft", 1) > 0]
-    store.put(gid, models.SK.run_options(run_id), {"options": opts}, ttl_days=OPTIONS_TTL_DAYS)
+    put_run_options(gid, run_id, {"options": opts})
     no_options = sorted(p for p, m in members.items() if not engine.feasible_options(m, opts))
     return {**event, "runId": run_id, "memberCount": len(members), "noOptions": no_options}
 
@@ -86,7 +116,7 @@ def weather_risk(event, _ctx):
     Idempotent: Step Functions may retry this state, so a run that was already adjusted is not adjusted twice.
     """
     gid, run_id = event["groupId"], event["runId"]
-    item = store.get(gid, models.SK.run_options(run_id)) or {"options": []}
+    item = get_run_options(gid, run_id) or {"options": []}
     if "weatherConfidence" in item:                                    # already done (retry after success)
         return {**event, "fogForecast": item.get("fogForecast", {}), "weatherConfidence": item["weatherConfidence"]}
     opts = item["options"]
@@ -97,8 +127,7 @@ def weather_risk(event, _ctx):
             o["risk"] = adjust_risk(o["risk"], fog[o["origin"]])
     confidence = "live" if cities and all(fog.get(c) is not None for c in cities) else "baseline"
     fog_out = {c: (round(f, 3) if f is not None else None) for c, f in fog.items()}
-    store.put(gid, models.SK.run_options(run_id), {"options": opts, "fogForecast": fog_out,
-                                                    "weatherConfidence": confidence}, ttl_days=OPTIONS_TTL_DAYS)
+    put_run_options(gid, run_id, {"options": opts, "fogForecast": fog_out, "weatherConfidence": confidence})
     return {**event, "fogForecast": fog_out, "weatherConfidence": confidence}
 
 
@@ -109,7 +138,14 @@ def _fallback_explanation(feasible: bool, blocked: list[str], offers: list[dict]
     if feasible:
         return ("We found plans that get everyone to Goa: compare the tightest, cheapest, safest and fairest "
                 "options and vote for one.")
-    who = ", ".join(name(p) for p in blocked) or "the group"
+    if not blocked:
+        why = (f"everyone has options, but none get the whole group there within {engine.MAX_SPREAD_SEC // 3600} h of "
+               f"each other with at least a {round(engine.MIN_P_ALL_BY_TARGET * 100)}% chance that all arrive on time")
+        if offers:
+            o = offers[0]
+            return f"No plan works yet: {why}. If {name(o['member'])} accepts '{o['concession']}', a plan becomes possible."
+        return f"No plan works yet: {why}, and no small change fixes it."
+    who = ", ".join(name(p) for p in blocked)
     if offers:
         o = offers[0]
         return (f"No plan fits everyone's limits ({who} has no option that works). If {name(o['member'])} "
@@ -121,7 +157,7 @@ def optimize(event, _ctx):
     """Run engine.solve and write PLANSET#<runId> (CONTRACTS.md PlanSet). Returns {planSetId, feasible, blocked}."""
     gid, run_id = event["groupId"], event["runId"]
     members = store.members(gid)
-    opts = store.get(gid, models.SK.run_options(run_id))["options"]
+    opts = get_run_options(gid, run_id)["options"]
     res = engine.solve(members, opts)
     plan_set = {
         "planSetId": run_id, "feasible": res["feasible"], "blocked": res["blocked"], "plans": res["plans"],
@@ -129,17 +165,23 @@ def optimize(event, _ctx):
         "explanationFallback": True, "weatherConfidence": event.get("weatherConfidence", "baseline"),
         "createdAt": store.now(),
     }
+    if res["feasible"]:
+        try:                                    # the day ladder is an extra: any failure keeps the normal plans
+            plan_set["dayPlans"] = days.rank_days(members, opts)
+        except Exception as exc:                # noqa: BLE001
+            print(json.dumps({"level": "WARN", "msg": "rank_days failed", "groupId": gid, "error": type(exc).__name__}))
     store.put(gid, models.SK.planset(run_id), plan_set, ttl_days=PLANSET_TTL_DAYS)
     return {**event, "planSetId": run_id, "feasible": res["feasible"], "blocked": res["blocked"]}
 
 
 def negotiate(event, _ctx):
-    """Infeasible group: engine.negotiate prices each concession; offers are merged into the PLANSET.
-    feasible stays false (the plans come with the offers); the Mediator explains them."""
+    """Infeasible group: concessions.find_deals searches every change (and pairs of changes) for every member,
+    cheapest ask first, budget last; the deals become the PLANSET offers. feasible stays false (the plans come with
+    the offers); the Mediator explains them and the chat agent asks the people involved privately."""
     gid, run_id, ps_id = event["groupId"], event["runId"], event["planSetId"]
     members = store.members(gid)
-    opts = store.get(gid, models.SK.run_options(run_id))["options"]
-    offers = engine.negotiate(members, opts)["offers"]
+    opts = get_run_options(gid, run_id)["options"]
+    offers = concessions.find_deals(members, opts)["offers"]
     ps = store.get(gid, models.SK.planset(ps_id))
     ps.pop("PK", None), ps.pop("SK", None), ps.pop("ttl", None)
     ps["offers"] = offers

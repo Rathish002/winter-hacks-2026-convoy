@@ -28,7 +28,11 @@ from converge_common import models, store
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = 86400
 MAX_TURNS = 8
-ASK_ORDER = models.MANDATORY_SLOTS + ("relaxable",)          # relaxable is optional but asked once, last
+# Free-text first: the welcome asks for everything in the member's own words and every reply is parsed for every slot.
+# Only these essentials are followed up if still missing; modes default to any, overnight is raised in the group chat
+# when a proposed plan actually puts them on an overnight journey (chat_turn.overnight_heads_up).
+ASK_ORDER = ("origin", "budget", "availability")
+TIME_OF_DAY_H = {"early morning": 4, "morning": 5, "afternoon": 12, "evening": 16, "night": 20}
 DEFAULT_WEIGHTS = {"cost": 34, "time": 33, "comfort": 33}
 HISTORY_LIMIT = 30
 BUDGET_MIN, BUDGET_MAX = 300, 200_000
@@ -164,6 +168,8 @@ def parse_modes(text: str, asked: bool) -> list[str] | None:
         return [m for m in models.MODES if m not in negated]
     if asked and _has(r"\b(any|anything|all|whatever|doesn'?t matter|no preference|flexible)\b", t):
         return list(models.MODES)
+    if _has(r"\b(any|all|every)\s+(\w+\s+)?(modes?|means|kinds?|types?)\s+(of\s+)?(transport|travel)|\bany\s+transport\b", t):
+        return list(models.MODES)                # "I'm good with any means of transport" (works outside the modes question)
     return None
 
 
@@ -171,6 +177,14 @@ def parse_budget(text: str, asked: bool, suggested: int | None) -> int | None:
     t = text.lower().replace(",", "")
     money_cue = _has(r"₹|\brs\.?|\binr\b|rupee|budget|spend|max|upto|up to|\d\s*k\b", t)
     if not (asked or money_cue):
+        # free-text opener (R11): "From Hyderabad, any day, 4000" -- a bare 3-6 digit amount in range is the budget,
+        # unless it's a year, a time (06:30) or a train / flight number ("train 12780")
+        for m in re.finditer(r"(?<![\d:.₹])(\d{3,6})(?![\d:])", t):
+            val, before = int(m.group(1)), t[max(0, m.start() - 12):m.start()]
+            if val in (2025, 2026, 2027) or re.search(r"(train|flight|no\.?|number|#)\s*$", before):
+                continue
+            if BUDGET_MIN <= val <= BUDGET_MAX:
+                return val
         return None
     for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(k|thousand)?\b(?!\s*(?:st|nd|rd|th|dec|jan|%))", t):
         val = float(m.group(1)) * (1000 if m.group(2) else 1)
@@ -207,6 +221,9 @@ def parse_availability(text: str, asked: bool, room: dict) -> dict | None:
     t = text.lower()
     if asked and _has(r"\b(any ?day|anytime|any time|flexible|all days|whenever|any date|no constraints?)\b", t):
         return {}
+    if _has(r"\b(any ?day|any ?date|anytime|any time|whenever|flexible (on )?dates?|dates? (are|is) flexible)\b", t) \
+            and not _DAY_RE.search(t):
+        return {}                                          # free-text opener: "any day works" settles dates (R11)
     lo, hi = trip_window(room)
     mid = (lo + hi) / 2
     earliest, latest = [], []
@@ -237,7 +254,7 @@ def parse_availability(text: str, asked: bool, room: dict) -> dict | None:
             latest.append(_epoch(d - timedelta(days=1), end_of_day=True))
         elif re.search(r"\b(until|till|til|by|back)\b", before):
             latest.append(_epoch(d, end_of_day=True))
-        elif re.search(r"\b(from|leave|leaving|start|starting|depart|go|free)\b", before) or \
+        elif re.search(r"\b(from|leave|leaving|start|starting|depart|go|free|travel\w*|on)\b", before) or \
                 re.search(r"\b(onwards|or later|onward)\b", after):
             earliest.append(_epoch(d))
         elif asked:
@@ -247,6 +264,9 @@ def parse_availability(text: str, asked: bool, room: dict) -> dict | None:
     out = {}
     if earliest:
         out["earliestDepart"] = max(earliest)
+        tod = next((h for w, h in TIME_OF_DAY_H.items() if re.search(rf"\b{w}\b", t)), None)
+        if tod is not None:                                # "the 26th morning" = from 05:00 IST on the 26th
+            out["earliestDepart"] += tod * 3600
     if latest:
         out["latestArrive"] = min(latest)
     return out
@@ -497,6 +517,8 @@ def next_step(state: dict, room: dict, history: list[dict], asked: str | None, s
                 {"slot": "budget", "choices": [f"{fmt_inr(cheapest)} is ok", f"Keep {fmt_inr(slots['budget'])}"]}
     if state["turns"] >= MAX_TURNS and any(s != "origin" for s in state["missing"]):
         fill_defaults(state, room)
+    if not state["missing"]:
+        slots.setdefault("modes", list(models.MODES))       # not mentioned = any mode (not asked any more)
     if state["missing"]:
         slot = state["missing"][0]
         text, data = question(slot, room, slots, retry=(asked == slot))
@@ -509,7 +531,6 @@ def fill_defaults(state: dict, room: dict) -> None:
     s.setdefault("modes", list(models.MODES))
     if room.get("budgetPerPerson"):
         s.setdefault("budget", int(room["budgetPerPerson"]))
-    s.setdefault("noOvernight", False)
     s.setdefault("relaxable", [])
     state["missing"] = [m for m in state["missing"] if m == "origin" or (m == "budget" and "budget" not in s)]
 
@@ -523,7 +544,8 @@ def summary_text(slots: dict, room: dict) -> str:
         parts.append(f"arriving by {fmt_day(slots['latestArrive'])}")
     if not slots.get("earliestDepart") and not slots.get("latestArrive"):
         parts.append("any day works")
-    parts.append("no overnight travel" if slots.get("noOvernight") else "overnight is fine")
+    if "noOvernight" in slots:                              # only if they said so; otherwise it comes up in the group chat
+        parts.append("no overnight travel" if slots["noOvernight"] else "overnight is fine")
     relax = [RELAX_LABELS[r] for r in slots.get("relaxable") or []]
     tail = f" If it helps the group you'd accept {' or '.join(relax)}." if relax else ""
     return "Here's what I understood: " + ", ".join(parts) + "." + tail
@@ -554,7 +576,9 @@ def welcome_text(room: dict, member: dict) -> str:
         opening = f"Hi {member['name']}! Your room '{room['name']}' is ready (code {room.get('roomCode', '')}): {trip}."
     else:
         opening = f"Hi {member['name']}! {room.get('organiserName', 'Your friend')} created '{room['name']}': {trip}."
-    return opening + " I'll ask a few quick questions so we can plan a trip that works for everyone."
+    return (opening + " Tell me in your own words how you'd like to travel: where you're starting from, when you can "
+            "leave, how you'd like to go and your budget. For example: \"From Hyderabad, train on the 26th morning, up to "
+            "₹3,000.\" I'll only ask about anything important you leave out.")
 
 
 def planning_arn() -> str:
@@ -665,10 +689,8 @@ def interview(event) -> dict:
     if not agent_msgs:                                             # first contact: welcome + first question
         if not save_state(gid, mid, state, None):
             return {"ok": True, "reason": "duplicate welcome"}
-        post(gid, channel, "welcome", welcome_text(room, member))
-        text, data = question(state["missing"][0], room, state["slots"])
-        post(gid, channel, "question", text, data)
-        return {"ok": True, "posted": 2}
+        post(gid, channel, "welcome", welcome_text(room, member))     # an open prompt: the first reply is free text
+        return {"ok": True, "posted": 1}
 
     unanswered = [m for m in history if m.get("author") == mid and (prev is None or m["msgId"] > prev)]
     if not unanswered:
@@ -702,7 +724,10 @@ def interview(event) -> dict:
     if not save_state(gid, mid, state, read_turns):
         return {"ok": True, "reason": "answered by a parallel run"}
     if state["done"]:
-        store.put(gid, models.SK.member(mid), build_member(member, state["slots"], room))
+        submitted = build_member(member, state["slots"], room)
+        store.put(gid, models.SK.member(mid), submitted)
+        import routes                                             # lazy: routes imports this module
+        routes.post_route_card(gid, submitted, room)              # what really runs from their city in their dates
         opened = maybe_open_group_chat(gid, room)
         if opened:
             tail = " Everyone's in, so let's continue in the group chat."

@@ -41,10 +41,18 @@ CONCESSION_TEXT = {"noOvernight": "travel overnight", "budget+15%": "stretch the
 
 def template(summary: dict) -> str:
     if summary["plans"]:
-        lines = [f"{len(summary['plans'])} ways to get everyone to Goa."]
+        # the four labels often point at the same journeys: list each distinct plan once, with all its labels
+        groups: dict[tuple, list[str]] = {}
         for p in summary["plans"]:
-            lines.append(f"- {p['label'].title()}: everyone lands within {p['arrivalSpreadHours']} h, "
-                         f"total ₹{p['totalCostInr']:,}, {p['everyoneOnTimePct']}% chance all arrive on time.")
+            groups.setdefault((p["arrivalSpreadHours"], p["totalCostInr"], p["everyoneOnTimePct"]), []).append(p["label"])
+        if len(groups) == 1:
+            (spread, cost, pct), _ = next(iter(groups.items()))
+            return (f"One plan gets everyone to Goa: everyone lands within {spread} h, total ₹{cost:,}, "
+                    f"{pct}% chance all arrive on time.")
+        lines = [f"{len(groups)} ways to get everyone to Goa."]
+        for (spread, cost, pct), labels in groups.items():
+            lines.append(f"- {' / '.join(l.title() for l in labels)}: everyone lands within {spread} h, "
+                         f"total ₹{cost:,}, {pct}% chance all arrive on time.")
         return "\n".join(lines)
     text = "No plan works for everyone yet"
     if summary["blocked"]:
