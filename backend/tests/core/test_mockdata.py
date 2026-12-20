@@ -73,3 +73,53 @@ def test_hyderabad_daytime_options_not_affordable_for_sana(data):
     day_hyd = [o for o in data if o["origin"] == "HYD" and o["mode"] in ("bus", "train") and not o["overnight"]]
     assert day_hyd                                                              # one exists...
     assert all(o["price"] > round(1600 * 1.15) for o in day_hyd)                # ...but not even with budget+15%
+
+
+# ------------------------------------------------------------------ realistic dataset (v2): real trains + mock air/bus
+@pytest.fixture(scope="module")
+def real(gen):
+    return gen.generate_realistic()
+
+
+def test_realistic_dataset_validates_and_is_deterministic(gen, real):
+    gen.validate(real)
+    assert real == gen.generate_realistic()
+    assert len(real) > 1500                                            # ~4x the v1 dataset
+    assert {o["origin"] for o in real} >= {"DEL", "CCU", "BOM", "BLR", "HYD", "MAA", "BDQ"}
+
+
+def test_realistic_trains_are_the_real_datameet_trains(gen, real):
+    rail = {(t["city"], t["number"]): t for t in gen.json.loads(gen.RAIL_CACHE.read_text(encoding="utf-8"))["trains"]}
+    assert ("DEL", "12780") in rail and rail[("DEL", "12780")]["fromCode"] == "NZM"       # Goa Express, Nizamuddin
+    assert ("DEL", "12432") in rail and rail[("DEL", "12432")]["classes"] == ["3A", "2A"]  # Rajdhani: no sleeper
+    goa = [o for o in real if o["optionId"].startswith("DEL-train-26-12780-")]
+    assert {o["optionId"].rsplit("-", 1)[1] for o in goa} == {"SL", "3A", "2A"}
+    t = rail[("DEL", "12780")]
+    o = next(o for o in goa if o["optionId"].endswith("-3A"))
+    assert local(o).strftime("%H:%M") == t["depart"] and o["duration"] == t["durationMin"] * 60
+    assert o["arrivalPoint"] == "Vasco Da Gama station" and o["overnight"]
+    sl, a3, a2 = (next(x for x in goa if x["optionId"].endswith(c))["price"] for c in ("-SL", "-3A", "-2A"))
+    assert sl < a3 < a2 and 800 < sl < 1500 and 2000 < a3 < 3500                    # Delhi-Goa class fare bands
+
+
+def test_realistic_weekly_train_runs_once_a_week(gen, real):
+    weekly = [o for o in real if o["optionId"].split("-")[3] == "17316" and o["optionId"].endswith("-SL")]
+    assert 1 <= len(weekly) <= 2                                       # 12 days -> one or two departures
+
+
+def test_realistic_flights_and_buses(real):
+    fl = [o for o in real if o["origin"] == "DEL" and o["mode"] == "flight" and local(o).day == 26]
+    assert len(fl) == 9 and all(o["duration"] == 155 * 60 for o in fl)
+    assert {o["arrivalPoint"] for o in fl} == {"Goa Dabolim airport (GOI)", "Goa Mopa airport (GOX)"}
+    assert not [o for o in real if o["origin"] in ("DEL", "CCU") and o["mode"] == "bus"]   # no Delhi/Kolkata buses
+    nights = [o for o in real if o["mode"] == "bus" and local(o).hour >= 17]
+    assert nights and all(o["overnight"] for o in nights)
+    assert {o["optionId"] for o in real if o["origin"] == "BDQ"} >= {"BDQ-flight-22-2"}       # reroute demo kept
+
+
+def test_overnight_and_runs_on_helpers(gen):
+    d = datetime(2026, 12, 21, 22, 0, tzinfo=IST)
+    assert gen._overnight(d, 8 * 60) and not gen._overnight(d.replace(hour=8), 6 * 60)
+    weekly = {"number": "17316", "runsPerWeek": 1}
+    days = [x for x in range(20, 32) if gen._runs_on(weekly, datetime(2026, 12, x, tzinfo=IST))]
+    assert len(days) in (1, 2) and all(b - a == 7 for a, b in zip(days, days[1:]))

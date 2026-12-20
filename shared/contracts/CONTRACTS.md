@@ -20,6 +20,7 @@ Conventions
 | `Destination` | `GOA` (demo scope) |
 | `Mode` | `flight`, `train`, `bus` |
 | `Relaxation` | `noOvernight`, `budget+15%`, `modes+flight`, `modes+bus`, `modes+train` |
+| `DealConcession` (C3) | every `Relaxation` + `budget+30%`, `dates-1d` (leave 1 day earlier), `dates-2d` (2 days earlier), `later+1d` / `later+2d` (arrive up to 1 / 2 days later) |
 | `GroupStatus` | `COLLECTING`, `PLANNING`, `PLANS_READY`, `STALE_PLANS`, `PLANNING_FAILED`, `LOCKED`, `TRAVELLING`, `ARRIVED` |
 | `MemberStatus` | `SUBMITTED`, `NEEDS_INFO`, `INTERVIEWING` (v2, rooms only) |
 | `PlanLabel` | `tightest`, `cheapest`, `safest`, `fairest` |
@@ -59,6 +60,8 @@ Group status transitions (only these):
   "relaxable": ["modes+flight", "budget+15%"], "status": "SUBMITTED", "version": 1766300000 }
 ```
 `soft.weights` are integers summing to 100. `hard.earliestDepart` / `hard.latestArrive` (epoch) are optional.
+C3: optional `hard.avoid: [{ "mode": Mode, "date": "YYYY-MM-DD" }]` = journeys the member declined in the chat (that mode,
+departing that IST day). The planner skips exactly those; other days and other modes stay allowed.
 
 ### Plan
 ```json
@@ -75,7 +78,17 @@ Group status transitions (only these):
 ```json
 { "member": "sana", "concession": "noOvernight", "gain": 3.4, "compensationPerOther": 0, "plan": Plan }
 ```
+`concession` is a `DealConcession` (C3; it was `Relaxation`). C3 PlanSet field (optional, feasible plan sets): `"dayPlans": [{ "date": "YYYY-MM-DD", "score", "onTimePct", "tourism", "plan": Plan }]`
+= the arrival days in the room's range ranked best first by `core/days.rank_days` (0.60 fog-adjusted on-time chance +
+0.25 MOCK tourism calendar + 0.15 cheapness). The chat proposes `day:0` and moves to the next day when someone says no.
+
 `gain` is a number, or the string `"unlocks a plan"` when the group had no plan before. `compensationPerOther` may be `null`.
+
+C3 (optional, written by `core/concessions.find_deals`): `"concessions": [{ "member", "concession" }]` lists every change
+the deal needs (one or two; the first equals `member`/`concession`), `"cost"` is the total ask (lower = smaller; budget
+changes weigh most), and `"chipIn": [{ "member", "amountInr", "overBudgetInr" }]` is the exact share each other member is
+asked to pay towards the extra cost of the people who concede (`overBudgetInr` = how far it takes them past their budget,
+0 if not). `compensationPerOther` equals `amountInr` and is no longer null just because a share exceeds someone's budget.
 
 ### PlanSet (DynamoDB `PLANSET#<runId>`, returned by `GET /plans`)
 ```json
@@ -275,7 +288,7 @@ Old routes keep `X-Invite-Token`; `/confirm` stays unauthenticated. A caller who
 | `ChatPhase` | `INTERVIEW`, `GROUP_CHAT`, `FINALIZING`, `LOCKED` |
 | `MessageKind` | `text`, `welcome`, `question`, `summary`, `suggestion`, `finalize`, `system` |
 | `Stance` | `OK`, `NOT_OK`, `UNKNOWN` |
-| `InterviewSlot` | `origin`, `modes`, `budget`, `availability`, `noOvernight` (mandatory, asked in this order); `weights`, `relaxable` (optional) |
+| `InterviewSlot` | `origin`, `modes`, `budget`, `availability`, `noOvernight`; `weights`, `relaxable` (optional). Free text first (R11): the welcome asks for everything in the member's own words, every reply is parsed for every slot, and only `origin`, `budget` and (if no date was given) `availability` are followed up. `modes` defaults to all; `noOvernight` is asked in the member's private chat only when a proposed plan puts them on an overnight journey |
 | Room code | 6 chars from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), shown and stored upper-case |
 | Limits | chat text max 1000 chars; trip length 1–10 days; max 12 members per room |
 
@@ -285,7 +298,7 @@ or a constraint changes, agent; FINALIZE# items are cleared); `FINALIZING → LO
 
 ### 8.3 Room fields on META (`GROUP#<groupId>`, SK `META`)
 New: `roomCode`, `tripStartEpoch`, `tripEndEpoch` (00:00 IST of the start/end date), `budgetPerPerson` (int INR),
-`chatPhase`, `currentProposal` = `{ "planSetId", "choice" }` | null (choice = PlanLabel | `offer:<i>`), `organiserSub`.
+`chatPhase`, `currentProposal` = `{ "planSetId", "choice" }` | null (choice = PlanLabel | `offer:<i>` | `day:<i>`; `day:<i>` = `PlanSet.dayPlans[i]`, C3), `organiserSub`.
 On create the API also sets the v1 fields so the engine is unchanged: `arriveFromEpoch = tripStartEpoch`,
 `arriveToEpoch = tripEndEpoch` (everyone arrives by the start of the last day), `meetupTargetEpoch = arriveToEpoch`
 (replaced by the plan's target on lock, as in v1), `quorum = 0` (= all members), `destination = "GOA"` (mock timetables
@@ -311,13 +324,14 @@ ChatMessage = { "msgId": "1797683400123-a1f3", "ts": 1797683400, "channel": "gro
                 "author": "<memberId>" | "agent", "kind": MessageKind, "text": "…", "data": object | null }
 Interview   = { "slots": { "origin"?: CityCode, "modes"?: [Mode], "budget"?: int, "earliestDepart"?: epoch,
                            "latestArrive"?: epoch, "noOvernight"?: bool, "weights"?: Weights, "relaxable"?: [Relaxation] },
-                "missing": [InterviewSlot], "done": bool, "turns": int, "lastAnsweredMsgId": string | null }
+                "missing": [InterviewSlot], "done": bool, "turns": int, "lastAnsweredMsgId": string | null,
+                "declinedChipIn"?: bool }   // C3: set in the group chat when the member says no to a chip-in
 Stance      = { "stance": Stance, "proposal": { "planSetId", "choice" }, "reason": "…", "at": epoch }
 ```
 `data` by kind: `question` → `{ "slot": InterviewSlot, "choices"?: [string] }` (quick-reply chips; a click sends the chip text);
 `summary` (private) → `{ "member": Member }` + `choices: ["Looks right", "Change something"]`;
 `summary` (group) → `{ "members": [{ memberId, name, origin, modes, budget, earliestDepart?, latestArrive?, noOvernight }] }`;
-`suggestion` (private only) → `{ "offerIndex": int | null, "concession": Relaxation | null, "choice": PlanLabel | "offer:<i>" | null, "choices"?: [string] }`;
+`suggestion` (private only) → `{ "offerIndex": int | null, "concession": Relaxation | null, "choice": PlanLabel | "offer:<i>" | null, "choices"?: [string], "chipInInr"?: int }` (`chipInInr` set = a chip-in request, C3);
 `finalize` (group only) → `{ "planSetId", "choice" }`; other kinds → `null`.
 Private channels are readable only by their member; the API resolves `channel=private` to the caller's own memberId.
 
@@ -353,6 +367,6 @@ The agent starts PlanningStateMachine itself when the last member submits (`{ gr
 Events may repeat or arrive out of order: the agent answers each user msgId at most once.
 
 ### 8.8 Environment variables (v2)
-API: `USER_POOL_ID` (authorizer), plus the v1 set. Agent: `PLANNING_SM_ARN` (new for the agent).
+API: `USER_POOL_ID` (authorizer), plus the v1 set. Agent: `PLANNING_SM_ARN_PARAM` = SSM parameter name `/converge/<stage>/planning-sm-arn` holding the PlanningStateMachine ARN (an SSM indirection avoids a CloudFormation circular dependency).
 Frontend: `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID`. With `VITE_USE_MOCKS=true` login is skipped (fake user) and
 `/rooms/**` serves `fixtures/room.json` and `fixtures/messages.json` (filter by `channel`).

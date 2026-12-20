@@ -7,6 +7,8 @@ from typing import Literal, Optional, TypedDict
 CityCode = Literal["DEL", "CCU", "BOM", "BLR", "HYD", "MAA"]
 Mode = Literal["flight", "train", "bus"]
 Relaxation = Literal["noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train"]
+# C3: what a deal may ask for = the declared relaxations + date shifts and a bigger budget step
+DealConcession = Literal["noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train", "budget+30%", "dates-1d", "dates-2d", "later+1d", "later+2d"]
 GroupStatus = Literal["COLLECTING", "PLANNING", "PLANS_READY", "STALE_PLANS", "PLANNING_FAILED", "LOCKED", "TRAVELLING", "ARRIVED"]
 MemberStatus = Literal["SUBMITTED", "NEEDS_INFO", "INTERVIEWING"]   # INTERVIEWING: v2 rooms only
 PlanLabel = Literal["tightest", "cheapest", "safest", "fairest"]
@@ -23,6 +25,7 @@ ProposalStatus = Literal["PENDING", "ACCEPTED", "REJECTED", "EXPIRED"]
 CITY_CODES = ("DEL", "CCU", "BOM", "BLR", "HYD", "MAA")
 MODES = ("flight", "train", "bus")
 RELAXATIONS = ("noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train")
+DEAL_CONCESSIONS = ("noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train", "budget+30%", "dates-1d", "dates-2d", "later+1d", "later+2d")
 PLAN_LABELS = ("tightest", "cheapest", "safest", "fairest")
 MAX_MEMBERS = 12
 MIN_MEMBERS_TO_PLAN = 2
@@ -78,11 +81,17 @@ class Weights(TypedDict):
     comfort: int
 
 
+class AvoidJourney(TypedDict):     # C3: a journey declined in the chat = this mode departing this IST day
+    mode: Mode
+    date: str                      # "YYYY-MM-DD"
+
+
 class HardConstraints(TypedDict, total=False):
     modes: list[Mode]
     noOvernight: bool
     earliestDepart: int
     latestArrive: int
+    avoid: list[AvoidJourney]
 
 
 class Member(TypedDict):
@@ -108,12 +117,29 @@ class Plan(TypedDict):
     totalCost: int
 
 
-class Offer(TypedDict):
+class Concession(TypedDict):
     member: str
-    concession: Relaxation
+    concession: DealConcession
+
+
+class ChipIn(TypedDict):
+    member: str
+    amountInr: int
+    overBudgetInr: int
+
+
+class _OfferBase(TypedDict):
+    member: str
+    concession: DealConcession
     gain: float | str
     compensationPerOther: Optional[int]
     plan: Plan
+
+
+class Offer(_OfferBase, total=False):     # C3: optional deal fields
+    concessions: list[Concession]
+    cost: float
+    chipIn: list[ChipIn]
 
 
 class PlanSet(TypedDict, total=False):
@@ -290,12 +316,16 @@ class ChatMessage(TypedDict):
     data: Optional[dict]  # per-kind shapes: CONTRACTS.md §8.5
 
 
-class InterviewState(TypedDict):
+class _InterviewStateBase(TypedDict):
     slots: dict           # origin, modes, budget, earliestDepart, latestArrive, noOvernight, weights, relaxable (all optional)
     missing: list[InterviewSlot]
     done: bool
     turns: int
     lastAnsweredMsgId: Optional[str]
+
+
+class InterviewState(_InterviewStateBase, total=False):
+    declinedChipIn: bool  # C3: set in the group chat when the member says no to a chip-in
 
 
 class StanceItem(TypedDict):

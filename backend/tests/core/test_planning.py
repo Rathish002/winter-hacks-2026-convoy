@@ -79,8 +79,9 @@ def test_infeasible_group_gets_offers(seeded):
     assert state["offerCount"] >= 1
     assert_shape_matches(ps, fixture("plans_infeasible")["planSet"])
     first = ps["offers"][0]
-    assert set(first) == set(fixture("plans_infeasible")["planSet"]["offers"][0])
+    assert set(first) == set(fixture("plans_infeasible")["planSet"]["offers"][0]) | {"concessions", "cost", "chipIn"}  # C3
     assert (first["member"], first["concession"], first["gain"]) == ("sana", "noOvernight", "unlocks a plan")
+    assert first["concessions"] == [{"member": "sana", "concession": "noOvernight"}]
     assert "Sana" in ps["explanation"] and ps["explanationFallback"] is True
 
 
@@ -88,6 +89,9 @@ def test_feasible_group_gets_four_labelled_plans(seeded):
     relax_sana(seeded)
     state, ps = run_pipeline()
     assert state["feasible"] is True and "offerCount" not in state           # Negotiate skipped
+    rungs = ps.pop("dayPlans")                                                  # C3 optional field (day ladder)
+    assert rungs and all(r["plan"]["risk"]["pAllByTarget"] >= 0.5 for r in rungs)
+    assert [r["score"] for r in rungs] == sorted((r["score"] for r in rungs), reverse=True)
     assert_shape_matches(ps, fixture("plans_ready")["planSet"])
     assert [p["label"] for p in ps["plans"]] == list(models.PLAN_LABELS)
     assert (ps["offers"], ps["weatherConfidence"], ps["planSetId"]) == ([], "live", RUN)
@@ -178,3 +182,16 @@ def test_every_core_handler_in_template_exists():
     tpl = TEMPLATE.read_text(encoding="utf-8")
     names = set(re.findall(r"Handler:\s*handlers\.(\w+)", tpl)) - {"handler"}    # AgentFunction is agents/handlers
     assert names and all(callable(getattr(handlers, n, None)) for n in names), names
+
+
+def test_large_run_options_are_stored_gzipped_and_read_back(ddb_table, options, monkeypatch):
+    big = options * 3                                                   # well above GZIP_OVER
+    planning_steps.put_run_options(GID, RUN, {"options": big, "weatherConfidence": "live"})
+    raw = store.table().get_item(Key={"PK": store.pk(GID), "SK": models.SK.run_options(RUN)})["Item"]
+    assert "options" not in raw and "optionsGz" in raw and "ttl" in raw
+    item = planning_steps.get_run_options(GID, RUN)
+    assert item["options"] == big and item["weatherConfidence"] == "live"
+    small = options[:5]                                                 # small runs keep the contract's plain form
+    planning_steps.put_run_options(GID, RUN, {"options": small})
+    assert store.get(GID, models.SK.run_options(RUN))["options"] == small
+    assert planning_steps.get_run_options(GID, RUN)["options"] == small

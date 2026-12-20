@@ -15,11 +15,11 @@ import json
 import math
 import os
 import uuid
-from copy import deepcopy
 
 import boto3
 from botocore.exceptions import ClientError
 
+import concessions
 import engine
 import fog as fog_mod
 from converge_common import models, store
@@ -35,6 +35,12 @@ def _data(item: dict) -> dict:
 # ------------------------------------------------------------------ prepare_travel
 def resolve_choice(planset: dict, choice: str) -> tuple[dict, dict | None]:
     """`choice` is a plan label ("safest") or "offer:<i>" (a negotiated plan). Returns (plan, offer or None)."""
+    if choice.startswith("day:"):
+        rungs = planset.get("dayPlans") or []
+        i = int(choice.split(":", 1)[1])
+        if not 0 <= i < len(rungs):
+            raise ValueError(f"choice {choice!r}: plan set has {len(rungs)} day plans")
+        return rungs[i]["plan"], None
     if choice.startswith("offer:"):
         offers = planset.get("offers") or []
         i = int(choice.split(":", 1)[1])
@@ -75,11 +81,9 @@ def prepare_travel(event, _ctx):
     plan, offer = resolve_choice(planset, choice)
 
     members = store.members(gid)
-    if offer:   # the member accepted this concession by voting for it, so their Plan B may use it too
-        m = offer["member"]
-        if m in members and offer["concession"] in engine.RELAXATIONS:
-            members[m] = deepcopy(members[m])
-            engine.RELAXATIONS[offer["concession"]](members[m])
+    if offer:   # the members accepted these concessions by agreeing to this deal, so their Plan B may use them too
+        changes = offer.get("concessions") or [{"member": offer["member"], "concession": offer["concession"]}]
+        members = concessions.apply_all(members, changes)
 
     lo, hi = group["arriveFromEpoch"], group["arriveToEpoch"]
     origins = {leg["origin"] for leg in plan["legs"].values()}

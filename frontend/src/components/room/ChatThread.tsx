@@ -41,6 +41,13 @@ interface ChatThreadProps {
   onFinalize?: () => Promise<void>;
 }
 
+/** C3: a suggestion with data.chipInInr asks this member to chip in that many rupees. */
+function readChipIn(data: unknown): number | null {
+  if (!data || typeof data !== "object") return null;
+  const v = (data as { chipInInr?: unknown }).chipInInr;
+  return typeof v === "number" && v > 0 ? v : null;
+}
+
 function readChoices(data: Record<string, unknown> | null): string[] {
   if (!data || !Array.isArray(data.choices)) {
     return [];
@@ -243,7 +250,9 @@ export function ChatThread({
 
                       {isSuggestion ? (
                         <Badge color="yellow" variant="light" w="fit-content">
-                          Private suggestion
+                          {readChipIn(msg.data) !== null
+                            ? `Chip-in request · ${formatInr(readChipIn(msg.data) ?? 0)}`
+                            : "Private suggestion"}
                         </Badge>
                       ) : null}
 

@@ -259,3 +259,23 @@ def test_compose_uses_station_names_from_s3(fake, act_facts, monkeypatch):
     monkeypatch.setattr(compose, "_hub_names", None)
     facts = compose.build_facts(act_facts)
     assert facts["fogAhead"][0]["station"] != "KOTA" and "Kota" in facts["fogAhead"][0]["station"]
+
+
+def test_make_agent_uses_bedrock_region(monkeypatch):
+    """BEDROCK_REGION reaches Strands' BedrockModel (Free plan: Nova Lite only in us-east-1); unset -> SDK default."""
+    import sys
+    import types
+    seen = {}
+    strands = types.ModuleType("strands")
+    strands.Agent = lambda **kw: kw
+    models_mod = types.ModuleType("strands.models")
+    models_mod.BedrockModel = lambda **kw: seen.update(kw) or "model"
+    monkeypatch.setitem(sys.modules, "strands", strands)
+    monkeypatch.setitem(sys.modules, "strands.models", models_mod)
+    monkeypatch.setenv("BEDROCK_REGION", "us-east-1")
+    llm.make_agent("sys")
+    assert seen["region_name"] == "us-east-1" and seen["model_id"] == llm.model_id()
+    seen.clear()
+    monkeypatch.delenv("BEDROCK_REGION")
+    llm.make_agent("sys")
+    assert "region_name" not in seen
