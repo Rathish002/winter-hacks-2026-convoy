@@ -4,6 +4,8 @@
 export type CityCode = "DEL" | "CCU" | "BOM" | "BLR" | "HYD" | "MAA";
 export type Mode = "flight" | "train" | "bus";
 export type Relaxation = "noOvernight" | "budget+15%" | "modes+flight" | "modes+bus" | "modes+train";
+/** C3: what a deal (Offer) may ask for: the declared relaxations plus date shifts and a bigger budget step. */
+export type DealConcession = Relaxation | "budget+30%" | "dates-1d" | "dates-2d" | "later+1d" | "later+2d";
 export type GroupStatus =
   | "COLLECTING" | "PLANNING" | "PLANS_READY" | "STALE_PLANS" | "PLANNING_FAILED"
   | "LOCKED" | "TRAVELLING" | "ARRIVED";
@@ -33,7 +35,9 @@ export interface Option {
 }
 
 export interface Weights { cost: number; time: number; comfort: number }
-export interface HardConstraints { modes: Mode[]; noOvernight: boolean; earliestDepart?: number; latestArrive?: number }
+export interface HardConstraints { modes: Mode[]; noOvernight: boolean; earliestDepart?: number; latestArrive?: number;
+  /** C3: journeys this member declined in the chat: that mode on that IST departure day only. */
+  avoid?: { mode: Mode; date: string }[] }
 
 export interface Member {
   memberId: string; name: string; email?: string; origin: CityCode; budget: number;
@@ -53,13 +57,19 @@ export interface Plan {
 }
 
 export interface Offer {
-  member: string; concession: Relaxation; gain: number | "unlocks a plan";
+  member: string; concession: DealConcession; gain: number | "unlocks a plan";
   compensationPerOther: number | null; plan: Plan;
+  /** C3: every change the deal needs (the first one is member/concession above), its total ask (lower = smaller)
+   *  and the exact chip-in asked of each other member. */
+  concessions?: { member: string; concession: DealConcession }[]; cost?: number;
+  chipIn?: { member: string; amountInr: number; overBudgetInr: number }[];
 }
 
 export interface PlanSet {
   planSetId: string; feasible: boolean; blocked: string[]; plans: Plan[]; offers: Offer[];
   explanation?: string; explanationFallback?: boolean; weatherConfidence?: "live" | "baseline"; createdAt?: number;
+  /** C3: arrival days ranked best first (fog safety 60%, MOCK tourism calendar 25%, cost 15%), each with its best plan. */
+  dayPlans?: { date: string; score: number; onTimePct: number; tourism: number; plan: Plan }[];
 }
 
 export interface GroupView {
@@ -76,7 +86,10 @@ export interface Alternative {
   kind: AlternativeKind; via: string | null; segments: Segment[]; arriveEpoch: number; extraCost: number; pOnTime: number;
   needsConcession: Relaxation | null; newTargetEpoch: number | null; score: number; summary: string;
 }
-export interface FogPoint { hub: string; at: number; fog: number; source: FogSource }
+export interface FogPoint {
+  hub: string; at: number; fog: number; source: FogSource;
+  name?: string; lat?: number; lon?: number;   // v2.2: present when the stop is known (real routes.json or hubs.json)
+}
 export interface ProposalMessage { subject: string; text: string; travellerSubject?: string; travellerText?: string }
 
 export interface Proposal {
@@ -136,7 +149,7 @@ export type ChatPhase = "INTERVIEW" | "GROUP_CHAT" | "FINALIZING" | "LOCKED";
 export type MessageKind = "text" | "welcome" | "question" | "summary" | "suggestion" | "finalize" | "system";
 export type Stance = "OK" | "NOT_OK" | "UNKNOWN";
 export type InterviewSlot = "origin" | "modes" | "budget" | "availability" | "noOvernight" | "weights" | "relaxable";
-export type ProposalChoice = PlanLabel | `offer:${number}`;
+export type ProposalChoice = PlanLabel | `offer:${number}` | `day:${number}`;   // day:<i> = PlanSet.dayPlans[i] (C3)
 export type ChatChannel = "group" | `private:${string}`;
 
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -178,3 +191,24 @@ export interface GetMessagesResponse { messages: ChatMessage[]; chatPhase: ChatP
 export interface PostMessageRequest { channel: "group" | "private"; text: string }
 export interface PostMessageResponse { msgId: string }
 export interface FinalizeResponse { finalizedBy: string[]; of: number; locked: boolean }
+
+// ---------------------------------------------------------------- v2.1 Moments feed (CONTRACTS.md §9)
+export type MomentSource = "member" | "converge";
+export type MomentEvent = "hub" | "delay" | "fog" | "reroute" | "arrived";
+export type MomentImageType = "image/jpeg" | "image/png";
+
+export interface Moment {
+  momentId: string; memberId: string; name: string; source: MomentSource;
+  text: string; stop: string | null; ts: number;
+  photoKey: string | null; photoUrl: string | null;   // photoUrl: presigned GET, only in API responses
+  event: MomentEvent | null;                          // auto moments only
+}
+export interface GetMomentsResponse { moments: Moment[] }
+export interface MomentUploadRequest { memberId: string; contentType: MomentImageType }
+export interface MomentUploadResponse {
+  momentId: string; photoKey: string; upload: { url: string; fields: Record<string, string> };
+  maxBytes: number; expiresIn: number;
+}
+export interface PostMomentRequest {
+  memberId: string; text: string; stop?: string | null; momentId?: string; photoKey?: string | null;
+}

@@ -7,6 +7,8 @@ from typing import Literal, Optional, TypedDict
 CityCode = Literal["DEL", "CCU", "BOM", "BLR", "HYD", "MAA"]
 Mode = Literal["flight", "train", "bus"]
 Relaxation = Literal["noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train"]
+# C3: what a deal may ask for = the declared relaxations + date shifts and a bigger budget step
+DealConcession = Literal["noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train", "budget+30%", "dates-1d", "dates-2d", "later+1d", "later+2d"]
 GroupStatus = Literal["COLLECTING", "PLANNING", "PLANS_READY", "STALE_PLANS", "PLANNING_FAILED", "LOCKED", "TRAVELLING", "ARRIVED"]
 MemberStatus = Literal["SUBMITTED", "NEEDS_INFO", "INTERVIEWING"]   # INTERVIEWING: v2 rooms only
 PlanLabel = Literal["tightest", "cheapest", "safest", "fairest"]
@@ -23,6 +25,7 @@ ProposalStatus = Literal["PENDING", "ACCEPTED", "REJECTED", "EXPIRED"]
 CITY_CODES = ("DEL", "CCU", "BOM", "BLR", "HYD", "MAA")
 MODES = ("flight", "train", "bus")
 RELAXATIONS = ("noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train")
+DEAL_CONCESSIONS = ("noOvernight", "budget+15%", "modes+flight", "modes+bus", "modes+train", "budget+30%", "dates-1d", "dates-2d", "later+1d", "later+2d")
 PLAN_LABELS = ("tightest", "cheapest", "safest", "fairest")
 MAX_MEMBERS = 12
 MIN_MEMBERS_TO_PLAN = 2
@@ -78,11 +81,17 @@ class Weights(TypedDict):
     comfort: int
 
 
+class AvoidJourney(TypedDict):     # C3: a journey declined in the chat = this mode departing this IST day
+    mode: Mode
+    date: str                      # "YYYY-MM-DD"
+
+
 class HardConstraints(TypedDict, total=False):
     modes: list[Mode]
     noOvernight: bool
     earliestDepart: int
     latestArrive: int
+    avoid: list[AvoidJourney]
 
 
 class Member(TypedDict):
@@ -108,12 +117,29 @@ class Plan(TypedDict):
     totalCost: int
 
 
-class Offer(TypedDict):
+class Concession(TypedDict):
     member: str
-    concession: Relaxation
+    concession: DealConcession
+
+
+class ChipIn(TypedDict):
+    member: str
+    amountInr: int
+    overBudgetInr: int
+
+
+class _OfferBase(TypedDict):
+    member: str
+    concession: DealConcession
     gain: float | str
     compensationPerOther: Optional[int]
     plan: Plan
+
+
+class Offer(_OfferBase, total=False):     # C3: optional deal fields
+    concessions: list[Concession]
+    cost: float
+    chipIn: list[ChipIn]
 
 
 class PlanSet(TypedDict, total=False):
@@ -185,11 +211,14 @@ class Alternative(TypedDict):
     summary: str
 
 
-class FogPoint(TypedDict):
+class FogPoint(TypedDict, total=False):   # hub/at/fog/source always set; name/lat/lon v2.2 optional
     hub: str
     at: int
     fog: float
     source: FogSource
+    name: str
+    lat: float
+    lon: float
 
 
 class Proposal(TypedDict, total=False):
@@ -290,12 +319,16 @@ class ChatMessage(TypedDict):
     data: Optional[dict]  # per-kind shapes: CONTRACTS.md §8.5
 
 
-class InterviewState(TypedDict):
+class _InterviewStateBase(TypedDict):
     slots: dict           # origin, modes, budget, earliestDepart, latestArrive, noOvernight, weights, relaxable (all optional)
     missing: list[InterviewSlot]
     done: bool
     turns: int
     lastAnsweredMsgId: Optional[str]
+
+
+class InterviewState(_InterviewStateBase, total=False):
+    declinedChipIn: bool  # C3: set in the group chat when the member says no to a chip-in
 
 
 class StanceItem(TypedDict):
@@ -350,3 +383,48 @@ def new_msg_id(epoch_ms: int, rand4: str) -> str:
 def is_room_code(code: str) -> bool:
     return (isinstance(code, str) and len(code) == ROOM_CODE_LENGTH
             and all(c in ROOM_CODE_ALPHABET for c in code.upper()))
+
+
+# ---------------------------------------------------------------- v2.1 Moments feed (CONTRACTS.md §9)
+MomentSource = Literal["member", "converge"]
+MomentEvent = Literal["hub", "delay", "fog", "reroute", "arrived"]
+
+MOMENT_SOURCES = ("member", "converge")
+MOMENT_EVENTS = ("hub", "delay", "fog", "reroute", "arrived")
+MOMENT_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png"}
+MOMENT_MAX_BYTES = 5 * 1024 * 1024
+MOMENT_TEXT_MAX = 140
+MOMENT_STOP_MAX = 60
+MOMENT_UPLOAD_EXPIRES_S = 300
+MOMENT_PHOTO_URL_EXPIRES_S = 900
+MOMENT_FEED_LIMIT = 100
+TTL_DAYS["MOMENT"] = 30
+
+
+class Moment(TypedDict):
+    momentId: str
+    memberId: str
+    name: str
+    source: MomentSource
+    text: str
+    stop: Optional[str]
+    ts: int
+    photoKey: Optional[str]
+    photoUrl: Optional[str]          # presigned GET, only in API responses (never stored)
+    event: Optional[MomentEvent]
+
+
+def moment_sk(ts: int, moment_id: str) -> str:
+    return f"MOMENT#{int(ts)}#{moment_id}"
+
+
+def moment_key_sk(member_id: str, event_key: str) -> str:
+    return f"MOMENTKEY#{member_id}#{event_key}"
+
+
+def moment_state_sk(member_id: str) -> str:
+    return f"MOMENTSTATE#{member_id}"
+
+
+def moment_photo_key(group_id: str, moment_id: str, content_type: str) -> str:
+    return f"moments/{group_id}/{moment_id}.{MOMENT_IMAGE_TYPES[content_type]}"

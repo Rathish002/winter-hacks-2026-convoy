@@ -20,6 +20,7 @@ Conventions
 | `Destination` | `GOA` (demo scope) |
 | `Mode` | `flight`, `train`, `bus` |
 | `Relaxation` | `noOvernight`, `budget+15%`, `modes+flight`, `modes+bus`, `modes+train` |
+| `DealConcession` (C3) | every `Relaxation` + `budget+30%`, `dates-1d` (leave 1 day earlier), `dates-2d` (2 days earlier), `later+1d` / `later+2d` (arrive up to 1 / 2 days later) |
 | `GroupStatus` | `COLLECTING`, `PLANNING`, `PLANS_READY`, `STALE_PLANS`, `PLANNING_FAILED`, `LOCKED`, `TRAVELLING`, `ARRIVED` |
 | `MemberStatus` | `SUBMITTED`, `NEEDS_INFO`, `INTERVIEWING` (v2, rooms only) |
 | `PlanLabel` | `tightest`, `cheapest`, `safest`, `fairest` |
@@ -59,6 +60,8 @@ Group status transitions (only these):
   "relaxable": ["modes+flight", "budget+15%"], "status": "SUBMITTED", "version": 1766300000 }
 ```
 `soft.weights` are integers summing to 100. `hard.earliestDepart` / `hard.latestArrive` (epoch) are optional.
+C3: optional `hard.avoid: [{ "mode": Mode, "date": "YYYY-MM-DD" }]` = journeys the member declined in the chat (that mode,
+departing that IST day). The planner skips exactly those; other days and other modes stay allowed.
 
 ### Plan
 ```json
@@ -75,7 +78,17 @@ Group status transitions (only these):
 ```json
 { "member": "sana", "concession": "noOvernight", "gain": 3.4, "compensationPerOther": 0, "plan": Plan }
 ```
+`concession` is a `DealConcession` (C3; it was `Relaxation`). C3 PlanSet field (optional, feasible plan sets): `"dayPlans": [{ "date": "YYYY-MM-DD", "score", "onTimePct", "tourism", "plan": Plan }]`
+= the arrival days in the room's range ranked best first by `core/days.rank_days` (0.60 fog-adjusted on-time chance +
+0.25 MOCK tourism calendar + 0.15 cheapness). The chat proposes `day:0` and moves to the next day when someone says no.
+
 `gain` is a number, or the string `"unlocks a plan"` when the group had no plan before. `compensationPerOther` may be `null`.
+
+C3 (optional, written by `core/concessions.find_deals`): `"concessions": [{ "member", "concession" }]` lists every change
+the deal needs (one or two; the first equals `member`/`concession`), `"cost"` is the total ask (lower = smaller; budget
+changes weigh most), and `"chipIn": [{ "member", "amountInr", "overBudgetInr" }]` is the exact share each other member is
+asked to pay towards the extra cost of the people who concede (`overBudgetInr` = how far it takes them past their budget,
+0 if not). `compensationPerOther` equals `amountInr` and is no longer null just because a share exceeds someone's budget.
 
 ### PlanSet (DynamoDB `PLANSET#<runId>`, returned by `GET /plans`)
 ```json
@@ -222,6 +235,18 @@ The seed script uploads it to S3 as `data/hubs.json` (Lambdas read it from there
 Hub airports may appear as `Option.origin` in `data/options.json` (e.g. `BDQ` flights to Goa). `Option.origin` is therefore
 a CityCode **or** a hub airport code.
 
+**v2.2 — real route stops (`data/routes.json`, owner R5, built by `tools/routes/build_routes.py`).** Same hub shape, keyed
+`"train:<number>:<CITY>"` (real halts and timetable progress from datameet/railways, CC0), `"bus:<CITY>"` (OSRM road route,
+OpenStreetMap ODbL, sampled every 1/8 of the distance, named after the nearest major station) and `"flight:<CITY>"`
+(departure airport). `fogZone` there is a latitude heuristic. Which stops a journey uses (`fog.journey_hubs`):
+`FOG_MODE=live` → its `routes.json` entry (key from `optionId` / origin / mode) if present, else `hubs.json`;
+`FOG_MODE=demo` → always `hubs.json` (MOCK, so the scripted demo story is unchanged).
+**Planning (live):** WeatherRisk sets each option's `risk.fogExposure` to the time-weighted Open-Meteo fog at its stops
+at the hours they are passed (16-day forecast, baseline beyond it) and swaps it into the mock delay model with the
+generator's coefficients (no double counting). The run item records `fogSource: "route"`; `fogForecast[city]` = mean
+route fog of that city's options. Demo mode, or no routes.json: the v1 origin-city adjustment.
+**Monitor:** `FogPoint` may carry `name`, `lat`, `lon` of the stop so the UI can draw the real route.
+
 ### 7.2 Segment and Alternative
 ```json
 Segment     = { "mode": "train|flight|bus|taxi", "from": "BRC", "to": "GOA", "depart": 1766500000, "arrive": 1766505000,
@@ -275,7 +300,7 @@ Old routes keep `X-Invite-Token`; `/confirm` stays unauthenticated. A caller who
 | `ChatPhase` | `INTERVIEW`, `GROUP_CHAT`, `FINALIZING`, `LOCKED` |
 | `MessageKind` | `text`, `welcome`, `question`, `summary`, `suggestion`, `finalize`, `system` |
 | `Stance` | `OK`, `NOT_OK`, `UNKNOWN` |
-| `InterviewSlot` | `origin`, `modes`, `budget`, `availability`, `noOvernight` (mandatory, asked in this order); `weights`, `relaxable` (optional) |
+| `InterviewSlot` | `origin`, `modes`, `budget`, `availability`, `noOvernight`; `weights`, `relaxable` (optional). Free text first (R11): the welcome asks for everything in the member's own words, every reply is parsed for every slot, and only `origin`, `budget` and (if no date was given) `availability` are followed up. `modes` defaults to all; `noOvernight` is asked in the member's private chat only when a proposed plan puts them on an overnight journey |
 | Room code | 6 chars from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), shown and stored upper-case |
 | Limits | chat text max 1000 chars; trip length 1–10 days; max 12 members per room |
 
@@ -285,7 +310,7 @@ or a constraint changes, agent; FINALIZE# items are cleared); `FINALIZING → LO
 
 ### 8.3 Room fields on META (`GROUP#<groupId>`, SK `META`)
 New: `roomCode`, `tripStartEpoch`, `tripEndEpoch` (00:00 IST of the start/end date), `budgetPerPerson` (int INR),
-`chatPhase`, `currentProposal` = `{ "planSetId", "choice" }` | null (choice = PlanLabel | `offer:<i>`), `organiserSub`.
+`chatPhase`, `currentProposal` = `{ "planSetId", "choice" }` | null (choice = PlanLabel | `offer:<i>` | `day:<i>`; `day:<i>` = `PlanSet.dayPlans[i]`, C3), `organiserSub`.
 On create the API also sets the v1 fields so the engine is unchanged: `arriveFromEpoch = tripStartEpoch`,
 `arriveToEpoch = tripEndEpoch` (everyone arrives by the start of the last day), `meetupTargetEpoch = arriveToEpoch`
 (replaced by the plan's target on lock, as in v1), `quorum = 0` (= all members), `destination = "GOA"` (mock timetables
@@ -311,13 +336,14 @@ ChatMessage = { "msgId": "1797683400123-a1f3", "ts": 1797683400, "channel": "gro
                 "author": "<memberId>" | "agent", "kind": MessageKind, "text": "…", "data": object | null }
 Interview   = { "slots": { "origin"?: CityCode, "modes"?: [Mode], "budget"?: int, "earliestDepart"?: epoch,
                            "latestArrive"?: epoch, "noOvernight"?: bool, "weights"?: Weights, "relaxable"?: [Relaxation] },
-                "missing": [InterviewSlot], "done": bool, "turns": int, "lastAnsweredMsgId": string | null }
+                "missing": [InterviewSlot], "done": bool, "turns": int, "lastAnsweredMsgId": string | null,
+                "declinedChipIn"?: bool }   // C3: set in the group chat when the member says no to a chip-in
 Stance      = { "stance": Stance, "proposal": { "planSetId", "choice" }, "reason": "…", "at": epoch }
 ```
 `data` by kind: `question` → `{ "slot": InterviewSlot, "choices"?: [string] }` (quick-reply chips; a click sends the chip text);
 `summary` (private) → `{ "member": Member }` + `choices: ["Looks right", "Change something"]`;
 `summary` (group) → `{ "members": [{ memberId, name, origin, modes, budget, earliestDepart?, latestArrive?, noOvernight }] }`;
-`suggestion` (private only) → `{ "offerIndex": int | null, "concession": Relaxation | null, "choice": PlanLabel | "offer:<i>" | null, "choices"?: [string] }`;
+`suggestion` (private only) → `{ "offerIndex": int | null, "concession": Relaxation | null, "choice": PlanLabel | "offer:<i>" | null, "choices"?: [string], "chipInInr"?: int }` (`chipInInr` set = a chip-in request, C3);
 `finalize` (group only) → `{ "planSetId", "choice" }`; other kinds → `null`.
 Private channels are readable only by their member; the API resolves `channel=private` to the caller's own memberId.
 
@@ -353,6 +379,48 @@ The agent starts PlanningStateMachine itself when the last member submits (`{ gr
 Events may repeat or arrive out of order: the agent answers each user msgId at most once.
 
 ### 8.8 Environment variables (v2)
-API: `USER_POOL_ID` (authorizer), plus the v1 set. Agent: `PLANNING_SM_ARN` (new for the agent).
+API: `USER_POOL_ID` (authorizer), plus the v1 set. Agent: `PLANNING_SM_ARN_PARAM` = SSM parameter name `/converge/<stage>/planning-sm-arn` holding the PlanningStateMachine ARN (an SSM indirection avoids a CloudFormation circular dependency).
 Frontend: `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID`. With `VITE_USE_MOCKS=true` login is skipped (fake user) and
 `/rooms/**` serves `fixtures/room.json` and `fixtures/messages.json` (filter by `channel`).
+
+## 9. v2.1 — Moments feed (photos + updates while travelling)
+
+A group feed shown on the trip page. **Manual** moments are posted by travellers (optional photo, note, current stop).
+**Automatic** moments are written by the monitor (`assess_risk`, Rathish) when something notable happens.
+
+### 9.1 Storage
+| SK | What | Writer | Reader |
+|---|---|---|---|
+| `MOMENT#<ts>#<momentId>` | Moment (TTL 30 days) | API (manual), R3 `assess_risk` (auto) | API `GET /moments` |
+| `MOMENTKEY#<memberId>#<eventKey>` | dedupe marker for auto moments, written with `attribute_not_exists(PK)` (TTL 30 days) | R3 | R3 |
+| `MOMENTSTATE#<memberId>` | last reported `{ delayMin, nextHub, fog, status, optionId }` (TTL 30 days) | R3 | R3 |
+
+Photos live in the private **MomentsBucket** (not DataBucket: it needs browser CORS, a 30-day expiry and its own
+least-privilege policy) under `moments/<groupId>/<momentId>.<jpg|png>`. They are never public: the API returns a
+presigned GET URL (`photoUrl`, valid 15 min) with each moment.
+
+### 9.2 Shapes
+```ts
+type MomentSource = "member" | "converge";
+type MomentEvent = "hub" | "delay" | "fog" | "reroute" | "arrived";      // auto moments only
+Moment = { momentId, memberId, name, source, text, stop: string | null, ts,
+           photoKey: string | null, photoUrl: string | null,             // photoUrl only in API responses
+           event: MomentEvent | null }
+```
+Auto event keys (one moment per member per key): `hub:<hubCode>` (passed a hub), `delay:<15-min bucket>` (current delay
+moved ≥ 15 min since the last delay moment), `fog:<hubCode>:<clear|moderate|dense>` (fog band at the next hub changed),
+`reroute:<optionId>` (journey REPLANNED after an accepted Plan B), `arrived`. Text is templated, e.g.
+"Rohan passed Vadodara, 40 min behind", "Fog clearing near Panvel".
+
+### 9.3 REST (owner Vimal) — same auth as `/live` (invite token or room membership)
+| # | Method + path | Request | Response |
+|---|---|---|---|
+| 19 | `GET /groups/{groupId}/moments` | – | 200 `{ moments: Moment[] }` newest first, max 100 |
+| 20 | `POST /groups/{groupId}/moments/upload` | `{ memberId, contentType: "image/jpeg" \| "image/png" }` | 200 `{ momentId, photoKey, upload: { url, fields }, maxBytes: 5242880, expiresIn: 300 }` |
+| 21 | `POST /groups/{groupId}/moments` | `{ memberId, text, stop?, momentId?, photoKey? }` | 201 `Moment` · 400 bad text / photo not uploaded |
+
+Upload is a **presigned POST** (not PUT): only a POST policy lets S3 itself enforce the limits. Conditions:
+`key` = photoKey exactly, `Content-Type` = contentType exactly, `content-length-range` 1..5 MB. The client posts
+`fields` + `file` as multipart/form-data to `url`, then calls #21 with the same `momentId` and `photoKey`; the API
+checks the object exists (HeadObject) before saving. `text` 0–140 chars (required if no photo), `stop` ≤ 60 chars.
+In a room, the caller may only post as their own memberId.

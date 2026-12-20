@@ -93,6 +93,14 @@ Weather is **live** (Open-Meteo).
 | [AWS Amplify JS & UI](https://ui.docs.amplify.aws/) (`aws-amplify`, `@aws-amplify/ui-react`) | Apache-2.0 |
 
 Weather data: [Open-Meteo](https://open-meteo.com/).
+Train data: [datameet/railways](https://github.com/datameet/railways) (CC0): real Indian Railways train numbers, stations
+and times to Goa (public snapshot from ~2016-17, so timings may have changed). Running days, fares and seats are
+estimated; flights and buses are realistic mock data (`tools/mockdata/make_mock_data.py --realistic`).
+Route stops (`tools/routes/build_routes.py` → `data/routes.json`): train halts and timetable from datameet/railways (CC0);
+bus road routes from the [OSRM](https://project-osrm.org/) demo server (BSD-2-Clause software) on
+[OpenStreetMap](https://www.openstreetmap.org/copyright) data (© OpenStreetMap contributors, ODbL); airport observations
+from [aviationweather.gov](https://aviationweather.gov/data/api/) METAR (US NOAA, public domain). In live mode the fog at
+every stop comes from Open-Meteo / METAR; demo mode uses the hand-made MOCK `hubs.json` and scripted fog.
 
 ## AI tools used
 

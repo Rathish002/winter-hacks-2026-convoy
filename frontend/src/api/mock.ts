@@ -10,16 +10,21 @@ import {
   type FinalizeResponse,
   type GetGroupResponse,
   type GetMessagesResponse,
+  type GetMomentsResponse,
   type GetPlansResponse,
   type GroupView,
   type JoinRoomRequest,
   type JoinRoomResponse,
   type LiveView,
   type MemberSummary,
+  type Moment,
+  type MomentUploadRequest,
+  type MomentUploadResponse,
   type MyRoomsResponse,
   type PlanSet,
   type PostMessageRequest,
   type PostMessageResponse,
+  type PostMomentRequest,
   type RecordBookingRequest,
   type RespondRequest,
   type RoomView,
@@ -34,6 +39,7 @@ import groupFixture from "@contracts/fixtures/group.json";
 import liveActFixture from "@contracts/fixtures/live_act.json";
 import liveWatchFixture from "@contracts/fixtures/live_watch.json";
 import messagesFixture from "@contracts/fixtures/messages.json";
+import momentsFixture from "@contracts/fixtures/moments.json";
 import plansInfeasibleFixture from "@contracts/fixtures/plans_infeasible.json";
 import plansReadyFixture from "@contracts/fixtures/plans_ready.json";
 import roomFixture from "@contracts/fixtures/room.json";
@@ -918,4 +924,65 @@ export async function mockFinalizeRoom(groupId: string): Promise<FinalizeRespons
     of: room.members.length,
     locked: false,
   };
+}
+
+// ---------------------------------------------------------------- Moments feed (MOCK: kept in memory, photos as blob URLs)
+const MOMENT_MAX_BYTES = 5 * 1024 * 1024;
+const mockMoments: Moment[] = clone((momentsFixture as { moments: Moment[] }).moments);
+const mockPhotoUrls = new Map<string, string>();
+
+function mockMomentId(): string {
+  return Array.from({ length: 12 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+}
+
+export async function mockGetMoments(_groupId: string): Promise<GetMomentsResponse> {
+  await wait();
+  return { moments: clone(mockMoments).sort((a, b) => b.ts - a.ts) };
+}
+
+export async function mockCreateMomentUpload(groupId: string, req: MomentUploadRequest): Promise<MomentUploadResponse> {
+  await wait();
+  if (req.contentType !== "image/jpeg" && req.contentType !== "image/png") {
+    throw new ApiError(400, "contentType must be image/jpeg or image/png");
+  }
+  const momentId = mockMomentId();
+  const photoKey = `moments/${groupId}/${momentId}.${req.contentType === "image/png" ? "png" : "jpg"}`;
+  return { momentId, photoKey, upload: { url: "mock://s3", fields: { key: photoKey } }, maxBytes: MOMENT_MAX_BYTES, expiresIn: 300 };
+}
+
+export async function mockUploadMomentPhoto(upload: MomentUploadResponse, file: File): Promise<void> {
+  await wait();
+  if (file.size > upload.maxBytes) {
+    throw new ApiError(400, "Photo upload failed: use a JPEG or PNG under 5 MB.");
+  }
+  mockPhotoUrls.set(upload.photoKey, URL.createObjectURL(file));
+}
+
+export async function mockPostMoment(_groupId: string, req: PostMomentRequest): Promise<Moment> {
+  await wait();
+  const text = (req.text ?? "").trim();
+  if (!text && !req.photoKey) {
+    throw new ApiError(400, "write a note or add a photo");
+  }
+  if (text.length > 140) {
+    throw new ApiError(400, "text must be at most 140 characters");
+  }
+  if (req.photoKey && !mockPhotoUrls.has(req.photoKey)) {
+    throw new ApiError(400, "photo was not uploaded");
+  }
+  const name = state.liveWatch.journeys.find((j) => j.memberId === req.memberId)?.name ?? req.memberId;
+  const moment: Moment = {
+    momentId: req.momentId ?? mockMomentId(),
+    memberId: req.memberId,
+    name,
+    source: "member",
+    text,
+    stop: req.stop?.trim() || null,
+    ts: Math.floor(Date.now() / 1000),
+    photoKey: req.photoKey ?? null,
+    photoUrl: req.photoKey ? mockPhotoUrls.get(req.photoKey) ?? null : null,
+    event: null,
+  };
+  mockMoments.push(moment);
+  return clone(moment);
 }

@@ -31,12 +31,19 @@ MIN = 60  # seconds
 # }
 
 # ----------------------------------------------------------------------------- filtering
+def _ist_day(epoch: float) -> str:
+    return datetime.fromtimestamp(int(epoch), timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+
+
 def feasible_options(member: dict, options: list[dict]) -> list[dict]:
     hard = member.get("hard", {})
     modes = set(hard.get("modes") or ["flight", "train", "bus"])
+    avoid = {(a["mode"], a["date"]) for a in hard.get("avoid") or []}   # declined in the chat: that mode, that day only
     out = []
     for o in options:
         if o["origin"] != member["origin"] or o["mode"] not in modes:
+            continue
+        if avoid and (o["mode"], _ist_day(o["depart"])) in avoid:
             continue
         if o["price"] > member["budget"]:
             continue
@@ -200,22 +207,41 @@ def fairness(plan: dict, members: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- full solve
+MAX_SPREAD_SEC = 12 * 3600     # "arrive together" = the first and last arrival are at most 12 h apart
+MIN_P_ALL_BY_TARGET = 0.5      # ... and at least a 50% chance (Monte Carlo, fog-adjusted) that all make the meetup
+
+
+def acceptable(plan: dict) -> bool:
+    """The pass/fail test a plan must meet before it is ranked (plan_score only ranks plans that pass)."""
+    return plan["window"]["span"] <= MAX_SPREAD_SEC and plan["risk"]["pAllByTarget"] >= MIN_P_ALL_BY_TARGET
+
+
+MAX_MEETUP_BUFFER_MIN = 240   # if no plan passes with the normal buffer, try meeting up to 4 h after the last arrival
+
+
 def solve(members: dict, options: list[dict], target_slack_min: int = 120, mc_runs: int = 2000) -> dict:
     by_person = {p: dominance_prune(feasible_options(m, options)) for p, m in members.items()}
     blocked = [p for p, opts in by_person.items() if not opts]
     if blocked:
         return {"feasible": False, "blocked": blocked, "plans": []}
+    windows = [w for w in smallest_windows(by_person) if w["span"] <= MAX_SPREAD_SEC]   # too far apart: not "together"
     candidates = []
-    for w in smallest_windows(by_person):
-        plan = plan_for_window(w, by_person, members)
-        if not plan:
-            continue
-        target = w["end"] + target_slack_min * MIN
-        plan["target"] = target
-        plan["risk"] = monte_carlo(plan, target, n=mc_runs)
-        plan["fair"] = fairness(plan, members)
-        plan["totalCost"] = sum(o["price"] for o in plan["legs"].values())
-        candidates.append(plan)
+    # a fog-prone leg (e.g. a Delhi train in December) can make "everyone by last arrival + 2 h" unlikely; a later
+    # meetup gives it a buffer. The normal buffer wins whenever it works; the wait shows up in risk.expectedWaitMin.
+    for slack in sorted({target_slack_min, max(target_slack_min, MAX_MEETUP_BUFFER_MIN)}):
+        for w in windows:
+            plan = plan_for_window(w, by_person, members)
+            if not plan:
+                continue
+            target = w["end"] + slack * MIN
+            plan["target"] = target
+            plan["risk"] = monte_carlo(plan, target, n=mc_runs)
+            plan["fair"] = fairness(plan, members)
+            plan["totalCost"] = sum(o["price"] for o in plan["legs"].values())
+            if acceptable(plan):              # pass/fail first; only passing plans are ranked below
+                candidates.append(plan)
+        if candidates:
+            break
     if not candidates:
         return {"feasible": False, "blocked": [], "plans": []}
     pick = {

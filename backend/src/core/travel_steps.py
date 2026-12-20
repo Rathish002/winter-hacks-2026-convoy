@@ -15,13 +15,14 @@ import json
 import math
 import os
 import uuid
-from copy import deepcopy
 
 import boto3
 from botocore.exceptions import ClientError
 
+import concessions
 import engine
 import fog as fog_mod
+import auto_moments
 from converge_common import models, store
 
 LOCK_EXPIRY_S = 600          # a crashed run frees the group after 10 min
@@ -35,6 +36,12 @@ def _data(item: dict) -> dict:
 # ------------------------------------------------------------------ prepare_travel
 def resolve_choice(planset: dict, choice: str) -> tuple[dict, dict | None]:
     """`choice` is a plan label ("safest") or "offer:<i>" (a negotiated plan). Returns (plan, offer or None)."""
+    if choice.startswith("day:"):
+        rungs = planset.get("dayPlans") or []
+        i = int(choice.split(":", 1)[1])
+        if not 0 <= i < len(rungs):
+            raise ValueError(f"choice {choice!r}: plan set has {len(rungs)} day plans")
+        return rungs[i]["plan"], None
     if choice.startswith("offer:"):
         offers = planset.get("offers") or []
         i = int(choice.split(":", 1)[1])
@@ -75,11 +82,9 @@ def prepare_travel(event, _ctx):
     plan, offer = resolve_choice(planset, choice)
 
     members = store.members(gid)
-    if offer:   # the member accepted this concession by voting for it, so their Plan B may use it too
-        m = offer["member"]
-        if m in members and offer["concession"] in engine.RELAXATIONS:
-            members[m] = deepcopy(members[m])
-            engine.RELAXATIONS[offer["concession"]](members[m])
+    if offer:   # the members accepted these concessions by agreeing to this deal, so their Plan B may use them too
+        changes = offer.get("concessions") or [{"member": offer["member"], "concession": offer["concession"]}]
+        members = concessions.apply_all(members, changes)
 
     lo, hi = group["arriveFromEpoch"], group["arriveToEpoch"]
     origins = {leg["origin"] for leg in plan["legs"].values()}
@@ -173,10 +178,61 @@ def _journey_risk(journey: dict, locked: dict | None) -> dict:
     return (opt or {}).get("risk") or DEFAULT_RISK
 
 
+def prior_risk(journey: dict, risk: dict, hubs: list[dict]) -> dict:
+    """The delay prior BEFORE any signal. The option's risk is the whole-trip delay INCLUDING typical fog; when the
+    forecast adds the fog ahead itself (the journey has stops), that fog must come out of the prior, or it is
+    counted twice (audit 20 Dec: a Delhi Rajdhani showed 296 +- 331 min and ACT at departure in clear weather)."""
+    if not hubs:
+        return risk                                     # drift fallback: the prior is the only fog term
+    return fog_mod.refog_risk(risk, journey.get("mode", ""), int(journey.get("depart", 0)), 0.0)
+
+
+GPS_MAX_OFF_ROUTE_KM = 40      # farther than this from the route: not on this journey, treat the ping as a heartbeat
+GPS_MAX_AHEAD_S = 30 * 60      # trains rarely run > 30 min early; more means the projection is wrong
+
+
+def route_polyline(journey: dict, hubs: list[dict], dest: dict | None) -> list[tuple[float, float, float]]:
+    """[(lat, lon, scheduled progress)] origin -> stops -> Goa, for projecting a GPS fix onto the route."""
+    city = models.CITIES.get(journey.get("origin", ""))
+    if not city or not hubs:
+        return []
+    d = dest or {"lat": 15.27, "lon": 73.96}
+    return ([(city["lat"], city["lon"], 0.0)] + [(h["lat"], h["lon"], float(h["progress"])) for h in
+                                                  sorted(hubs, key=lambda h: h["progress"])]
+            + [(d["lat"], d["lon"], 1.0)])
+
+
+def gps_delay(line: list[tuple[float, float, float]], journey: dict, lat: float, lon: float, ts: int) -> float | None:
+    """Delay (s) implied by a GPS fix: project it onto the route, read the SCHEDULED time at that point from the
+    timetable progress, delay = ts - scheduled time. None when off the route, before departure, or implausibly early.
+    Between two stops the train is assumed to move at the timetable's average speed (equirectangular projection)."""
+    if len(line) < 2 or ts < journey["depart"]:
+        return None
+    kx = 111.32 * math.cos(math.radians(lat))                   # km per degree of longitude here
+    best = None
+    for (la1, lo1, p1), (la2, lo2, p2) in zip(line, line[1:]):
+        ax, ay = (lo1 - lon) * kx, (la1 - lat) * 110.57
+        bx, by = (lo2 - lon) * kx, (la2 - lat) * 110.57
+        dx, dy = bx - ax, by - ay
+        seg2 = dx * dx + dy * dy
+        f = 0.0 if seg2 == 0 else min(max(-(ax * dx + ay * dy) / seg2, 0.0), 1.0)
+        dist = math.hypot(ax + f * dx, ay + f * dy)
+        if best is None or dist < best[0]:
+            best = (dist, p1 + f * (p2 - p1))
+    if best is None or best[0] > GPS_MAX_OFF_ROUTE_KM:
+        return None
+    scheduled_at = journey["depart"] + best[1] * (journey["scheduledArrive"] - journey["depart"])
+    delay = ts - scheduled_at
+    if delay < -GPS_MAX_AHEAD_S:
+        return None
+    return max(delay, 0.0)
+
+
 DEMO_SIGNAL_GAP_SEC = 15 * 60   # demo replay: each signal counts as >= one monitor interval after the previous one
 
 
-def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool, min_gap: int = 0) -> tuple[dict, int]:
+def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool, min_gap: int = 0,
+                  gps_to_delay=None) -> tuple[dict, int]:
     """Fold signals (time order) into the estimator. Returns (state, number of rejected measurements).
 
     min_gap > 0 (demo mode only): the replay sends what would be ~15 min apart a few seconds apart, so the predict
@@ -192,6 +248,12 @@ def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool, min_gap
     rejected = 0
     for s in sorted(signals, key=lambda x: x["ts"]):
         kind, delay = s.get("type"), s.get("delaySec")
+        source = s.get("source", kind)
+        if kind == "gps" and delay is None and gps_to_delay and s.get("lat") is not None and s.get("lon") is not None:
+            delay = gps_to_delay(float(s["lat"]), float(s["lon"]), int(s["ts"]))
+            # position -> delay assumes timetable speed between stops: roughly +-10 min, so it is weighted like an
+            # official status, not like a GPS delay reading (engine.MEASUREMENT_NOISE).
+            source = "official"
         if min_gap and s["ts"] - st["t"] < min_gap:
             st = {**st, "t": s["ts"] - min_gap}        # predict over one virtual interval (kalman keeps t = ts after)
         if kind == "cancelled":
@@ -201,7 +263,7 @@ def apply_signals(st: dict, signals: list[dict], fog: float, gate: bool, min_gap
                 rejected += 1
                 st = engine.kalman_update(st, s["ts"], None, fog)       # time still passed
                 continue
-            st = engine.kalman_update(st, s["ts"], {"source": s.get("source", kind), "delay": delay}, fog)
+            st = engine.kalman_update(st, s["ts"], {"source": source, "delay": delay}, fog)
         elif kind == "checkin":
             st = engine.kalman_update(st, s["ts"], {"source": "checkin", "delay": None, "status": s.get("status")}, fog)
         elif kind == "gps":
@@ -230,13 +292,21 @@ def estimate(event, _ctx):
     gid, now = event["groupId"], int(store.now())
     locked = store.get(gid, models.SK.LOCKED_PLAN)
     gate = fog_mode() != "demo"
+    try:
+        hubs_doc = fog_mod.load_hubs()
+    except Exception:                                              # noqa: BLE001
+        hubs_doc = {}
     out = {}
     for j in store.query(gid, "JOURNEY#"):
         m = j["memberId"]
         if j.get("status") in DONE:
             out[m] = _summary(j.get("estimator"), j)
             continue
-        risk = _journey_risk(j, locked)
+        hubs = fog_mod.journey_hubs(j, hubs_doc, fog_mode()) if j.get("mode") != "taxi" else []
+        risk = prior_risk(j, _journey_risk(j, locked), hubs)
+        line = route_polyline(j, hubs, hubs_doc.get("destination")) if gate and j.get("mode") != "flight" else []
+        to_delay = (lambda la, lo, t, _j=j, _l=line: gps_delay(_l, {**_j, "scheduledArrive": _j["scheduledArrive"]},
+                                                              la, lo, t)) if line else None
         st = j.get("estimator")
         all_signals = store.query(gid, f"SIGNAL#{m}#")
         if now < j["depart"] and not all_signals:
@@ -248,7 +318,7 @@ def estimate(event, _ctx):
             st = st or baseline_estimator(risk, first)
             signals = [s for s in all_signals if s["ts"] > st["t"]]
             st, rejected = apply_signals(st, signals, j.get("fogLevel", 0.5), gate,
-                                         min_gap=0 if gate else DEMO_SIGNAL_GAP_SEC)
+                                         min_gap=0 if gate else DEMO_SIGNAL_GAP_SEC, gps_to_delay=to_delay)
             if rejected:
                 print(json.dumps({"msg": "implausible measurements skipped", "member": m, "count": rejected}))
             if now > st["t"]:
@@ -302,15 +372,48 @@ def drift_forecast(st: dict, journey: dict, now: int) -> dict:
             "etaEpoch": int(journey["scheduledArrive"] + delay), "nextHub": None, "fogAhead": []}
 
 
+# Fog delays a flight on the ground (low-visibility take-off rules, slot holds), not per hour in the air. ASSUMPTION
+# shaped on Delhi winter fog days (CAT III operations): (min fog, extra min, sd min) at the departure airport.
+FLIGHT_FOG_DELAY = ((0.8, 90, 60), (0.4, 25, 20), (0.0, 0, 5))
+FLIGHT_AIRBORNE_AFTER_S = 30 * 60      # once airborne, departure fog no longer matters
+
+
+def flight_forecast(st: dict, journey: dict, hubs: list[dict], fog_at, now: int) -> dict:
+    delay = max(st["delayMean"], 0.0)
+    var = max(st["delayVar"], 0.0)
+    fog_ahead = []
+    if hubs and now < journey["depart"] + FLIGHT_AIRBORNE_AFTER_S:
+        airport = hubs[0]
+        at = int(journey["depart"] + delay)                        # when it will actually try to take off
+        fog, source = fog_at(airport["code"], at)
+        fog = min(max(fog, 0.0), 1.0)
+        extra, sd = next((e, d) for m, e, d in FLIGHT_FOG_DELAY if fog >= m)
+        delay += extra * 60
+        var += (sd * 60) ** 2
+        fog_ahead.append({"hub": airport["code"], "at": at, "fog": round(fog, 2), "source": source,
+                          "name": airport["name"], "lat": airport["lat"], "lon": airport["lon"]})
+    return {"forecastDelayMin": round(delay / 60), "forecastSdMin": round(math.sqrt(var) / 60),
+            "etaEpoch": int(journey["scheduledArrive"] + delay),
+            "nextHub": fog_ahead[0]["hub"] if fog_ahead else None, "fogAhead": fog_ahead}
+
+
 def forecast_journey(journey: dict, st: dict, hubs_doc: dict | None, now: int) -> dict:
     """Segment forecast with time-of-passage fog where the route has hubs, else the drift fallback.
     Any failure in the fog/forecast path also falls back (the monitor must never stop on a forecast bug)."""
-    hubs = fog_mod.route_hubs(hubs_doc or {}, journey)
+    hubs = fog_mod.journey_hubs(journey, hubs_doc, fog_mode())
     if hubs:
         try:
             fog_at = fog_mod.make_fog_at(fog_mode(), hubs, now, baseline=(hubs_doc or {}).get("fogNightBaseline"))
-            return engine.forecast_arrival(st, journey, hubs, fog_at, max(now, journey["depart"]),
-                                           hubs_doc["fogDelayTable"])
+            if journey.get("mode") == "flight":
+                return flight_forecast(st, journey, hubs, fog_at, now)
+            fc = engine.forecast_arrival(st, journey, hubs, fog_at, max(now, journey["depart"]),
+                                         hubs_doc["fogDelayTable"])
+            by_code = {h["code"]: h for h in hubs}
+            for fp in fc.get("fogAhead") or []:           # name + position so the UI can draw the real route
+                h = by_code.get(fp["hub"])
+                if h:
+                    fp.update({"name": h["name"].removesuffix(" Jn"), "lat": h["lat"], "lon": h["lon"]})
+            return fc
         except Exception as exc:                                   # noqa: BLE001
             print(json.dumps({"msg": "forecast_arrival failed, drift fallback", "member": journey["memberId"],
                               "error": repr(exc)[:200]}))
@@ -357,6 +460,7 @@ def assess_risk(event, _ctx):
     store.put(gid, models.SK.assess(now), {"assessmentId": assessment_id, "worst": worst, "perMember": per,
                                            "estimates": event["estimates"]},
               ttl_days=models.TTL_DAYS["ASSESS"])
+    auto_moments.post_auto_moments(gid, event["estimates"], per, journeys, hubs_doc, now)   # never raises
     estimates = event["estimates"].values()
     return {**event, "assessmentId": assessment_id, "worstMember": worst,
             "pMissWorst": per[worst]["pMiss"] if worst else 0.0,
@@ -484,7 +588,7 @@ def propose(event) -> dict:
             hubs_doc = fog_mod.load_hubs()
         except Exception:                                          # noqa: BLE001
             hubs_doc = {}
-        hubs = fog_mod.route_hubs(hubs_doc, journey)
+        hubs = fog_mod.journey_hubs(journey, hubs_doc, fog_mode())
         locked = store.get(gid, models.SK.LOCKED_PLAN)
         j = {**journey, "risk": _journey_risk(journey, locked)}   # local copy: reroute_options reads the train's risk
         forecast = {k: per[k] for k in ("etaEpoch", "forecastDelayMin", "forecastSdMin", "fogAhead") if k in per}

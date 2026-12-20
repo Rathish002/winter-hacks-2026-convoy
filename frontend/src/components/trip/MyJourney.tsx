@@ -1,9 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import type { CheckinStatus, LiveJourney } from "@contracts/types";
+import type { CheckinStatus, LiveJourney, Mode } from "@contracts/types";
 import { ApiError, recordBooking, sendSignal } from "../../api/client";
 import { Button } from "../Button";
 import { ErrorBanner } from "../ErrorBanner";
 import { Field } from "../Field";
+import { formatIstDateTime } from "../../utils/format";
+
+const MODE_ICON: Record<Mode, string> = { flight: "✈", train: "🚆", bus: "🚌" };
+
+const CHECKINS: Array<{ status: CheckinStatus; icon: string; label: string; hint: string }> = [
+  { status: "moving", icon: "🟢", label: "Moving", hint: "Normal speed" },
+  { status: "crawling", icon: "🐢", label: "Crawling", hint: "Slow, still moving" },
+  { status: "stuck", icon: "🛑", label: "Stuck", hint: "Not moving" },
+];
+
+// An announced delay is sent as an "official" signal with delaySec; the estimator treats it as a measurement.
+const DELAYS: Array<{ sec: number; label: string }> = [
+  { sec: 15 * 60, label: "15 min" },
+  { sec: 30 * 60, label: "30 min" },
+  { sec: 60 * 60, label: "1 h" },
+  { sec: 2 * 3600, label: "2 h" },
+];
 
 interface MyJourneyProps {
   groupId: string;
@@ -26,7 +43,7 @@ export function MyJourney({
     () => sessionMemberId || journeys[0]?.memberId || ""
   );
   const [busy, setBusy] = useState(false);
-  const [confirmingArrival, setConfirmingArrival] = useState(false);
+  const [confirming, setConfirming] = useState<"arrived" | "cancelled" | null>(null);
   const [sharingLocation, setSharingLocation] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const geoTimer = useRef<number | null>(null);
@@ -110,36 +127,19 @@ export function MyJourney({
     }
   }
 
-  async function handleCheckin(status: CheckinStatus) {
+  async function send(body: Parameters<typeof sendSignal>[2], done: string) {
     if (!journey) {
       return;
     }
     setError(null);
     setBusy(true);
     try {
-      await sendSignal(groupId, journey.memberId, { type: "checkin", status });
-      onNotify(`Checked in as "${status}".`);
+      await sendSignal(groupId, journey.memberId, body);
+      setConfirming(null);
+      onNotify(done);
       await onUpdated();
     } catch (err) {
-      setError(err instanceof ApiError ? err.error : "Could not send check-in.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleArrived() {
-    if (!journey) {
-      return;
-    }
-    setError(null);
-    setBusy(true);
-    try {
-      await sendSignal(groupId, journey.memberId, { type: "arrived" });
-      setConfirmingArrival(false);
-      onNotify("Marked as arrived in Goa!");
-      await onUpdated();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.error : "Could not record arrival.");
+      setError(err instanceof ApiError ? err.error : "Could not send your update.");
     } finally {
       setBusy(false);
     }
@@ -147,12 +147,18 @@ export function MyJourney({
 
   const beforeDepart = nowEpoch < journey.depart && journey.status === "PLANNED";
   const isFinished = journey.status === "ARRIVED" || journey.status === "CANCELLED";
+  const lastStatus = journey.lastSignal?.type === "checkin" ? journey.lastSignal.status : undefined;
 
   return (
-    <section className="card stack-md">
-      <div className="row-between">
-        <h2 style={{ fontSize: "1.1rem" }}>My journey ({journey.name})</h2>
-        <span className="muted">{journey.optionId}</span>
+    <section className="my-journey-dock" aria-label="My journey">
+      <div className="dock-head">
+        <div>
+          <span className="dock-kicker">My journey</span>
+          <h2>
+            {MODE_ICON[journey.mode]} {journey.name} · {journey.origin} → GOA
+          </h2>
+        </div>
+        <span className="dock-ref">{journey.optionId}</span>
       </div>
 
       {!sessionMemberId ? (
@@ -176,43 +182,96 @@ export function MyJourney({
       <ErrorBanner message={error} />
 
       {beforeDepart ? (
-        <div className="row-wrap">
-          <Button variant="primary" disabled={busy} onClick={handleBook}>
-            I booked this
-          </Button>
-        </div>
+        <button type="button" className="dock-book" disabled={busy} onClick={handleBook}>
+          ✓ I booked this ticket
+          <small>Departs {formatIstDateTime(journey.depart)} IST</small>
+        </button>
       ) : null}
 
-      {!isFinished ? (
-        <div className="stack-sm">
-          <div className="row-wrap">
-            <Button variant="secondary" disabled={busy} onClick={() => handleCheckin("moving")}>
-              Moving
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => handleCheckin("crawling")}>
-              Crawling
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => handleCheckin("stuck")}>
-              Stuck
-            </Button>
+      {isFinished ? (
+        <p className="dock-finished">
+          {journey.status === "ARRIVED" ? "🏁 You made it to Goa. Enjoy!" : "✕ This journey was cancelled."}
+        </p>
+      ) : (
+        <>
+          <div className="dock-label">How is it going?</div>
+          <div className="status-tiles">
+            {CHECKINS.map((c) => (
+              <button
+                key={c.status}
+                type="button"
+                className={`status-tile tile-${c.status}${lastStatus === c.status ? " is-active" : ""}`}
+                disabled={busy}
+                aria-pressed={lastStatus === c.status}
+                onClick={() => void send({ type: "checkin", status: c.status }, `Checked in: ${c.label}.`)}
+              >
+                <span className="tile-icon" aria-hidden>
+                  {c.icon}
+                </span>
+                <span className="tile-label">{c.label}</span>
+                <span className="tile-hint">{c.hint}</span>
+              </button>
+            ))}
+          </div>
 
-            {confirmingArrival ? (
+          <div className="dock-label">Board or app shows a delay?</div>
+          <div className="delay-quick">
+            {DELAYS.map((d) => (
+              <button
+                key={d.sec}
+                type="button"
+                className="delay-quick-btn"
+                disabled={busy}
+                onClick={() =>
+                  void send({ type: "official", delaySec: d.sec }, `Reported an announced delay of ${d.label}.`)
+                }
+              >
+                +{d.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="dock-actions">
+            {confirming === "arrived" ? (
               <>
-                <Button variant="primary" disabled={busy} onClick={handleArrived}>
-                  Confirm arrived
+                <Button variant="primary" disabled={busy} onClick={() => void send({ type: "arrived" }, "Marked as arrived in Goa!")}>
+                  Yes, I&apos;m in Goa
                 </Button>
-                <Button variant="ghost" disabled={busy} onClick={() => setConfirmingArrival(false)}>
-                  Cancel
+                <Button variant="ghost" disabled={busy} onClick={() => setConfirming(null)}>
+                  Not yet
+                </Button>
+              </>
+            ) : confirming === "cancelled" ? (
+              <>
+                <Button
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => void send({ type: "cancelled" }, "Cancellation reported. Looking for a Plan B.")}
+                >
+                  Confirm: my journey is cancelled
+                </Button>
+                <Button variant="ghost" disabled={busy} onClick={() => setConfirming(null)}>
+                  Back
                 </Button>
               </>
             ) : (
-              <Button variant="primary" disabled={busy} onClick={() => setConfirmingArrival(true)}>
-                I&apos;ve arrived
-              </Button>
+              <>
+                <button type="button" className="dock-arrived" disabled={busy} onClick={() => setConfirming("arrived")}>
+                  🏁 I&apos;ve arrived
+                </button>
+                <button
+                  type="button"
+                  className="dock-cancel-link"
+                  disabled={busy}
+                  onClick={() => setConfirming("cancelled")}
+                >
+                  My {journey.mode} was cancelled
+                </button>
+              </>
             )}
           </div>
 
-          <label className="checkbox-row" htmlFor="share-location-toggle">
+          <label className="dock-switch" htmlFor="share-location-toggle">
             <input
               id="share-location-toggle"
               type="checkbox"
@@ -221,13 +280,13 @@ export function MyJourney({
               disabled={busy || !("geolocation" in navigator)}
               onChange={(e) => setSharingLocation(e.target.checked)}
             />
-            <span>Share my location every 5 min (stops when tab is hidden)</span>
+            <span className="switch-track" aria-hidden />
+            <span>
+              Share my location every 5 min
+              <small>Stops when this tab is hidden</small>
+            </span>
           </label>
-        </div>
-      ) : (
-        <p className="muted" style={{ margin: 0 }}>
-          Journey status: <strong>{journey.status}</strong>.
-        </p>
+        </>
       )}
     </section>
   );
