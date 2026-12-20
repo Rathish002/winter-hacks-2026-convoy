@@ -1998,3 +1998,39 @@ h3 {
 .moment-auto.event-reroute {
   background: var(--color-red-bg);
 }
+
+/* Live GPS marker: the traveller's last reported position (LiveJourney.lastFix) */
+.map-pin-gps {
+  position: relative;
+  background: #1F6FEB;
+  color: #FFFFFF;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 0 0 2px #1F6FEB, 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.map-pin-gps::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid #1F6FEB;
+  animation: gps-pulse 1.8s ease-out infinite;
+}
+.map-pin-gps.is-stale {
+  background: #8A94A6;
+  box-shadow: 0 0 0 2px #8A94A6;
+}
+.map-pin-gps.is-stale::after {
+  display: none;
+}
+@keyframes gps-pulse {
+  from { transform: scale(0.8); opacity: 0.9; }
+  to { transform: scale(1.8); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-pin-gps::after { animation: none; }
+}
+.map-legend .legend-gps {
+  background: #1F6FEB;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 0 0 1px #1F6FEB;
+}

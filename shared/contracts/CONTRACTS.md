@@ -268,6 +268,8 @@ For `planB`/`reroute`, `option` stays null in v1.1 (use `alternatives`). Old `pl
 `fogAhead: [{ "hub": "BRC", "at": epoch, "fog": 0.85, "source": FogSource }]`.
 `LiveJourney` adds `forecast: { delayMin, sdMin } | null`, `nextHub: string | null`, `fogAhead` (same shape).
 `etaEpoch` and `pMiss` are now based on the **forecast** (delay so far + predicted delay ahead).
+v2.3: `LiveJourney.lastFix: { lat, lon, ts } | null` = the member's newest `gps` signal with coordinates from the last 6 h
+(null if none). The map draws the traveller there; without it the marker falls back to the timetable estimate.
 
 ### 7.5 Notifications
 Every SNS publish sets attributes `groupId` and `audience` (`"group"` or a memberId).

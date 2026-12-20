@@ -53,6 +53,31 @@ function fogColor(fog: number | null, fallbackZone: Hub["fogZone"]): string {
   return "#3C8D5A";
 }
 
+/** A GPS fix newer than this is trusted as "where they are now"; older ones are drawn as "last seen". */
+const GPS_FRESH_S = 60 * 60;
+
+/** Point at fraction `frac` (0..1) of the path's length, so the estimate follows the route instead of a straight line. */
+function pointAlong(path: Array<[number, number]>, frac: number): [number, number] {
+  const seg = (a: [number, number], b: [number, number]) => Math.hypot(b[0] - a[0], (b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180));
+  const lengths = path.slice(1).map((p, i) => seg(path[i], p));
+  const total = lengths.reduce((sum, d) => sum + d, 0);
+  let left = Math.max(0, Math.min(1, frac)) * total;
+  for (let i = 0; i < lengths.length; i += 1) {
+    if (left <= lengths[i] || i === lengths.length - 1) {
+      const t = lengths[i] > 0 ? Math.min(1, left / lengths[i]) : 1;
+      const [a, b] = [path[i], path[i + 1]];
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    }
+    left -= lengths[i];
+  }
+  return path[path.length - 1];
+}
+
+function minutesAgo(ts: number, nowEpoch: number): string {
+  const min = Math.max(0, Math.round((nowEpoch - ts) / 60));
+  return min < 1 ? "just now" : min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ${min % 60} min ago`;
+}
+
 function makeDivIcon(html: string): L.DivIcon {
   return L.divIcon({
     html,
@@ -169,6 +194,7 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
           <span><i style={{ background: "#F2A93B" }} /> watch / fog</span>
           <span><i style={{ background: "#C8433A" }} /> at risk / dense fog</span>
           <span><i className="legend-ring" /> ETA uncertainty</span>
+          <span><i className="legend-gps" /> live GPS</span>
         </div>
       </div>
 
@@ -270,10 +296,12 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
             const denom = j.scheduledArrive + delaySec - j.depart;
             const rawProgress = denom > 0 ? (nowEpoch - j.depart) / denom : 0;
             const progress = Math.max(0, Math.min(1, rawProgress));
-            const estPos: [number, number] = [
-              origin.lat + (goa.lat - origin.lat) * progress,
-              origin.lon + (goa.lon - origin.lon) * progress,
-            ];
+            // Timetable estimate. Live-mode routePath starts at the origin and lists only the stops still ahead,
+            // so this is approximate; a fresh GPS fix (below) replaces it.
+            const estPos = pointAlong(routePath, progress);
+            const fix = j.lastFix ?? null;
+            const fixFresh = fix !== null && nowEpoch - fix.ts <= GPS_FRESH_S;
+            const fixPos: [number, number] | null = fix ? [fix.lat, fix.lon] : null;
 
             const sdMin = j.forecast?.sdMin ?? j.estimate?.sdMin ?? 0;
             const radiusKm = Math.min((sdMin / 60) * SPEED_KMH[j.mode], 400);
@@ -286,7 +314,7 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
                   pathOptions={{ color, weight: 2, dashArray: "6 6", opacity: 0.65 }}
                 />
                 {hubMarkers}
-                {radiusKm > 0 ? (
+                {!fixFresh && radiusKm > 0 ? (
                   <Circle
                     center={estPos}
                     radius={radiusKm * 1000}
@@ -295,19 +323,49 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
                 ) : null}
                 <Marker
                   position={estPos}
+                  opacity={fixFresh ? 0.4 : 1}
                   icon={makeDivIcon(
                     `<span class="map-pin map-pin-est" style="border-color:${color}">${MODE_ICON[j.mode]}</span>`
                   )}
                 >
                   <Popup>
-                    <strong>{j.name}</strong> ({j.origin} {j.mode})
+                    <strong>{j.name}</strong> ({j.origin} {j.mode}){fixFresh ? " · timetable estimate" : ""}
                     <br />
                     {j.etaEpoch ? `ETA ${formatIstTime(j.etaEpoch)} IST` : `Sched ${formatIstTime(j.scheduledArrive)} IST`}
                     <br />
                     Miss meetup risk: {pMissPct}
                     {radiusKm > 0 ? ` · ±${Math.round(radiusKm)} km` : ""}
+                    {fix ? null : (
+                      <>
+                        <br />
+                        <em>No GPS yet: position estimated from the timetable</em>
+                      </>
+                    )}
                   </Popup>
                 </Marker>
+                {fix && fixPos ? (
+                  <Marker
+                    position={fixPos}
+                    zIndexOffset={1000}
+                    icon={makeDivIcon(
+                      `<span class="map-pin map-pin-gps${fixFresh ? "" : " is-stale"}">${MODE_ICON[j.mode]}</span>`
+                    )}
+                  >
+                    <Tooltip direction="top" offset={[0, -14]}>
+                      {j.name} · 📍 GPS {minutesAgo(fix.ts, nowEpoch)}
+                    </Tooltip>
+                    <Popup>
+                      <strong>{j.name}</strong> ({j.origin} {j.mode})
+                      <br />
+                      {fixFresh ? "📍 Live GPS" : "📍 Last seen"} {minutesAgo(fix.ts, nowEpoch)} ({formatIstTime(fix.ts)} IST)
+                      <br />
+                      {fix.lat.toFixed(4)}, {fix.lon.toFixed(4)}
+                      <br />
+                      {j.etaEpoch ? `ETA ${formatIstTime(j.etaEpoch)} IST` : `Sched ${formatIstTime(j.scheduledArrive)} IST`}
+                      {" · "}risk {pMissPct}
+                    </Popup>
+                  </Marker>
+                ) : null}
               </span>
             );
           })}

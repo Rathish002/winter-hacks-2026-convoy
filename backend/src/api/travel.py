@@ -185,13 +185,15 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
                 "cancelled": bool(est.get("cancelled", False)),
             }
 
-        sig_items = app.query_prefix(group_id, f"SIGNAL#{mid}#", descending=True, limit=1)
+        # Newest signals first; the latest one is lastSignal, the newest GPS ping with coordinates is lastFix (v2.3).
+        sig_items = app.query_prefix(group_id, f"SIGNAL#{mid}#", descending=True, limit=LAST_FIX_SCAN)
         last_signal = None
         if sig_items:
             s = sig_items[0]
             last_signal = {"type": s["type"], "ts": s["ts"]}
             if s.get("status") is not None:
                 last_signal["status"] = s["status"]
+        last_fix = _last_fix(sig_items, store.now())
 
         assess_m = per_member.get(mid) or {}
         # v1.1 (§7.4): forecast fields; absent on old Assessments -> null / [].
@@ -213,6 +215,7 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
                 "pMiss": assess_m.get("pMiss"),
                 "etaEpoch": assess_m.get("etaEpoch"),
                 "lastSignal": last_signal,
+                "lastFix": last_fix,
                 "forecast": forecast,
                 "nextHub": assess_m.get("nextHub"),
                 "fogAhead": assess_m.get("fogAhead") or [],
@@ -230,6 +233,21 @@ def get_live(event: dict[str, Any], group_id: str) -> dict[str, Any]:
             "updatedAt": store.now(),
         },
     )
+
+
+LAST_FIX_SCAN = 25           # signals scanned per member (pings arrive every ~5 min, so this covers ~2 h)
+LAST_FIX_MAX_AGE_S = 6 * 3600
+
+
+def _last_fix(sig_items: list[dict[str, Any]], now: int) -> dict[str, Any] | None:
+    """Newest gps signal that carries lat/lon and is at most 6 h old, else None (§7.4 v2.3)."""
+    for s in sig_items:
+        if s.get("type") != "gps" or s.get("lat") is None or s.get("lon") is None:
+            continue
+        if now - int(s["ts"]) > LAST_FIX_MAX_AGE_S:
+            return None          # items are newest-first, so every later one is older still
+        return {"lat": float(s["lat"]), "lon": float(s["lon"]), "ts": int(s["ts"])}
+    return None
 
 
 def _validate_alternative_index(raw_index: Any, proposal: dict[str, Any]) -> int:
