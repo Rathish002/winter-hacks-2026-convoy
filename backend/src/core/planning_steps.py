@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import urllib.request
 
 import concessions
 import days
 import engine
+import fog as fog_mod
 from converge_common import models, store
 
 OPTIONS_TTL_DAYS = 14
@@ -109,6 +111,70 @@ def _fetch_min_visibility(cities: list[str]) -> dict[str, float | None]:
     return out
 
 
+# ------------------------------------------------------------------ live fog ALONG the route (FOG_MODE=live)
+# The mock risk already contains a typical-fog term (tools/mockdata risk_from_fog: mu += k x fog, pCancel += c x fog,
+# flights only when departing 05-10 IST). In live mode that typical fog is SWAPPED for the forecast fog the journey
+# will actually pass through, with the same coefficients, so fog is never counted twice.
+def _hour_index(series: dict) -> tuple[int, dict]:
+    """{epoch str: vis} -> (first slot, {slot epoch: vis}) for O(1) lookups (slots are 1 h apart)."""
+    slots = {int(t): v for t, v in series.items()}
+    return (min(slots) if slots else 0), slots
+
+
+def route_points(option: dict, stops: list[dict], dest: dict) -> list[tuple[dict, int, float]]:
+    """[(point, epoch it is passed, weight)] for the stops and Goa. weight = share of the journey the segment
+    ending at that point covers, so a long fog-bound stretch counts more than a short one."""
+    dur = option["arrive"] - option["depart"]
+    pts, last = [], 0.0
+    for s in sorted(stops, key=lambda x: x["progress"]):
+        pts.append((s, int(option["depart"] + s["progress"] * dur), max(s["progress"] - last, 0.02)))
+        last = s["progress"]
+    pts.append(({**dest, "code": dest.get("code", "GOA"), "fogZone": "low"}, option["arrive"], max(1 - last, 0.02)))
+    return pts
+
+
+def route_fog(points: list[tuple[dict, int, float]], series: dict, baseline: dict) -> tuple[float, int]:
+    """Weighted mean fog (0..1) over the route at passage times; second value = how many points had live data."""
+    total = weight = 0.0
+    live = 0
+    for p, epoch, w in points:
+        fog = None
+        idx = series.get(p["code"])
+        if idx:
+            t0, slots = idx
+            vis = slots.get(t0 + ((epoch - t0) // 3600) * 3600)
+            if vis is not None:
+                fog, live = models.fog_level_from_visibility(vis), live + 1
+        if fog is None:
+            fog = fog_mod.baseline_fog(p, epoch, baseline)
+        total, weight = total + fog * w, weight + w
+    return (round(total / weight, 3) if weight else 0.0), live
+
+
+refog_risk = fog_mod.refog_risk          # shared with the monitor (travel_steps.prior_risk)
+
+
+def apply_route_fog(opts: list[dict], hubs_doc: dict, routes_doc: dict, http_get=None) -> dict:
+    """Live mode: set every option's fogExposure from the forecast at each stop on its real route.
+    Returns {"withRoute": n options that had a real route, "livePoints": points with forecast data}."""
+    dest = hubs_doc.get("destination") or {"code": "GOA", "lat": 15.27, "lon": 73.96}
+    baseline = hubs_doc.get("fogNightBaseline") or {}
+    plans = []
+    for o in opts:
+        stops = fog_mod.journey_hubs(o, hubs_doc, "live", routes_doc)
+        if stops:
+            plans.append((o, route_points(o, stops, dest)))
+    unique = {p["code"]: p for _, pts in plans for p, _, _ in pts}
+    raw = fog_mod.openmeteo_series(list(unique.values()), days=16, http_get=http_get)
+    series = {code: _hour_index(s) for code, s in raw.items()}
+    live_points = 0
+    for o, pts in plans:
+        fog, live = route_fog(pts, series, baseline)
+        o["risk"] = refog_risk(o["risk"], o["mode"], o["depart"], fog)
+        live_points += live
+    return {"withRoute": len(plans), "livePoints": live_points}
+
+
 def weather_risk(event, _ctx):
     """B1: scale each option's delay model by the LIVE fog forecast at its origin (Open-Meteo visibility).
 
@@ -120,6 +186,24 @@ def weather_risk(event, _ctx):
     if "weatherConfidence" in item:                                    # already done (retry after success)
         return {**event, "fogForecast": item.get("fogForecast", {}), "weatherConfidence": item["weatherConfidence"]}
     opts = item["options"]
+    if os.environ.get("FOG_MODE", "live") == "live":
+        routes_doc = fog_mod.load_routes()
+        try:
+            hubs_doc = fog_mod.load_hubs()
+        except Exception:                                              # noqa: BLE001
+            hubs_doc = {}
+        if routes_doc:
+            stats = apply_route_fog(opts, hubs_doc, routes_doc)
+            confidence = "live" if stats["livePoints"] else "baseline"
+            print(json.dumps({"msg": "route fog", "groupId": gid, **stats}))
+            by_city: dict[str, list[float]] = {}
+            for o in opts:
+                by_city.setdefault(o["origin"], []).append(o["risk"]["fogExposure"])
+            fog_out = {c: round(sum(v) / len(v), 3) for c, v in by_city.items()}   # mean fog along the routes
+            put_run_options(gid, run_id, {"options": opts, "fogForecast": fog_out, "weatherConfidence": confidence,
+                                          "fogSource": "route"})
+            return {**event, "fogForecast": fog_out, "weatherConfidence": confidence}
+    # demo mode, or no routes.json uploaded: the v1 origin-city forecast (mock fogExposure x live origin fog)
     cities = sorted({o["origin"] for o in opts})
     fog = {c: fog_level(v) for c, v in _fetch_min_visibility(cities).items()}
     for o in opts:

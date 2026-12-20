@@ -9,3 +9,6 @@ tools/mockdata/data/*.json
 CLAUDE.local.md
 .claude/settings.local.json
 .claude/learning/ALLOW_ONCE
+# datameet download cache for tools/routes/build_routes.py (~100 MB)
+tools/routes/.cache/
+!tools/mockdata/data/routes.json

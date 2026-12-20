@@ -1,6 +1,6 @@
 import { useState } from "react";
 import hubsData from "@contracts/hubs.json";
-import type { Alternative, LiveView, Relaxation, Segment, SegmentMode } from "@contracts/types";
+import type { Alternative, LiveView, Relaxation, SegmentMode } from "@contracts/types";
 import { formatInr, formatIstDateTime } from "../../utils/format";
 import { Button } from "../Button";
 import { ErrorBanner } from "../ErrorBanner";
@@ -50,24 +50,6 @@ function hubShortName(code: string): string {
   return code === "GOA" ? "Goa" : code;
 }
 
-function formatSegmentChain(segments: Segment[]): string {
-  if (segments.length === 0) {
-    return "";
-  }
-  const parts = segments.map((seg) => {
-    const icon = MODE_ICON[seg.mode];
-    if (seg.mode === "train" && seg.to !== "GOA") {
-      return `${icon} to ${hubShortName(seg.to)} ${fmt24(seg.arrive)}`;
-    }
-    return `${icon} ${fmt24(seg.depart)}–${fmt24(seg.arrive)}`;
-  });
-  const last = segments[segments.length - 1];
-  if (last && last.to === "GOA") {
-    parts.push("Goa");
-  }
-  return parts.join(" → ");
-}
-
 function findAffectedName(live: LiveView): string {
   if (live.pendingProposal) {
     const m = live.journeys.find((j) => j.memberId === live.pendingProposal?.member);
@@ -79,48 +61,128 @@ function findAffectedName(live: LiveView): string {
   return sorted[0]?.name ?? "A traveller";
 }
 
-function renderAlternativeCard(
+function optionTitle(alt: Alternative): string {
+  const last = alt.segments[alt.segments.length - 1];
+  switch (alt.kind) {
+    case "reroute": {
+      const mode = alt.segments.find((seg) => seg.mode !== "taxi" && seg.from !== alt.segments[0]?.from)?.mode;
+      return `Switch${mode ? ` to a ${mode}` : ""} at ${hubShortName(alt.via ?? last?.from ?? "")}`;
+    }
+    case "planB":
+      return `Take a different ${last?.mode ?? "journey"}`;
+    case "shiftMeetup":
+      return "Stay on, move the meetup";
+    default:
+      return "Stay on your current journey";
+  }
+}
+
+/** The steps of an option as icon + label chips; a meetup shift has no segments, so it gets two synthetic steps. */
+function optionSteps(alt: Alternative, travelMode: string): Array<{ icon: string; text: string }> {
+  if (alt.segments.length === 0) {
+    return [
+      { icon: MODE_ICON[travelMode as SegmentMode] ?? "🚆", text: `Stay on your ${travelMode}` },
+      { icon: "🤝", text: `Group meets ${alt.newTargetEpoch ? fmt24(alt.newTargetEpoch) : "later"}` },
+    ];
+  }
+  const steps = alt.segments.map((seg) => ({
+    icon: MODE_ICON[seg.mode],
+    text:
+      seg.mode === "train" && seg.to !== "GOA"
+        ? `to ${hubShortName(seg.to)} · ${fmt24(seg.arrive)}`
+        : `${hubShortName(seg.from)} ${fmt24(seg.depart)} → ${hubShortName(seg.to)} ${fmt24(seg.arrive)}`,
+  }));
+  const last = alt.segments[alt.segments.length - 1];
+  if (last && last.to !== "GOA") {
+    steps.push({ icon: "🚕", text: "taxi to Goa" });
+  }
+  return steps;
+}
+
+function onTimeTone(p: number): string {
+  if (p >= 0.8) {
+    return "green";
+  }
+  return p >= 0.5 ? "amber" : "red";
+}
+
+function renderOptionRow(
   alt: Alternative,
   index: 0 | 1,
+  travelMode: string,
+  recommended: boolean,
   canDecide: boolean,
   answering: boolean,
   onChoose: (idx: 0 | 1) => void
 ) {
-  const chain = formatSegmentChain(alt.segments);
-  const arriveEpoch = alt.kind === "shiftMeetup" && alt.newTargetEpoch ? alt.newTargetEpoch : alt.arriveEpoch;
-  const arrivalLabel =
-    alt.kind === "shiftMeetup"
-      ? `New meetup: ${formatIstDateTime(arriveEpoch)} IST`
-      : `Arrives: ${formatIstDateTime(arriveEpoch)} IST`;
+  const isShift = alt.kind === "shiftMeetup" && alt.newTargetEpoch !== null;
+  const arriveEpoch = isShift && alt.newTargetEpoch ? alt.newTargetEpoch : alt.arriveEpoch;
+  const pct = Math.round(alt.pOnTime * 100);
 
   return (
-    <div key={`${alt.kind}-${index}`} className="alt-card">
-      <div className="row-between">
-        <strong>Option {index + 1}</strong>
-        {alt.needsConcession ? (
-          <span className="pill pill-amber">{CONCESSION_BADGE[alt.needsConcession]}</span>
-        ) : null}
+    <li key={`${alt.kind}-${index}`} className={`option-row${recommended ? " is-recommended" : ""}`}>
+      <span className="option-num" aria-hidden>
+        {index + 1}
+      </span>
+
+      <div className="option-main">
+        <div className="option-title">
+          <strong>{optionTitle(alt)}</strong>
+          {recommended ? <span className="option-tag tag-best">★ Recommended</span> : null}
+          {alt.needsConcession ? (
+            <span className="option-tag tag-ask">{CONCESSION_BADGE[alt.needsConcession]}</span>
+          ) : null}
+        </div>
+        <ol className="option-steps">
+          {optionSteps(alt, travelMode).map((step, i) => (
+            <li key={i}>
+              <span aria-hidden>{step.icon}</span> {step.text}
+            </li>
+          ))}
+        </ol>
       </div>
 
-      <div style={{ fontSize: "0.9rem" }}>{alt.summary}</div>
-
-      {chain ? <div className="alt-chain">{chain}</div> : null}
-
-      <div className="row-between" style={{ fontSize: "0.85rem" }}>
-        <span>{arrivalLabel}</span>
-        <span>
-          <strong>{alt.extraCost > 0 ? `+${formatInr(alt.extraCost)}` : "₹0 extra"}</strong> ·{" "}
-          {Math.round(alt.pOnTime * 100)}% on time
-        </span>
-      </div>
+      <dl className="option-facts">
+        <div>
+          <dt>{isShift ? "New meetup" : "Reach Goa"}</dt>
+          <dd>{formatIstDateTime(arriveEpoch)}</dd>
+        </div>
+        <div>
+          <dt>Extra cost</dt>
+          <dd>{alt.extraCost > 0 ? `+${formatInr(alt.extraCost)}` : "None"}</dd>
+        </div>
+        <div>
+          <dt>On time</dt>
+          <dd>
+            <span className={`ontime-bar tone-${onTimeTone(alt.pOnTime)}`}>
+              <span style={{ width: `${pct}%` }} />
+            </span>
+            {pct}%
+          </dd>
+        </div>
+      </dl>
 
       {canDecide ? (
-        <Button variant="primary" disabled={answering} onClick={() => onChoose(index)}>
-          {answering ? "Sending..." : `Choose option ${index + 1}`}
+        <Button
+          variant={recommended ? "primary" : "secondary"}
+          className="option-choose"
+          disabled={answering}
+          onClick={() => onChoose(index)}
+        >
+          {answering ? "Sending..." : "Choose"}
         </Button>
       ) : null}
-    </div>
+    </li>
   );
+}
+
+/** First sentence of the alert text: the "how late" headline. The options themselves are shown as rows below. */
+function leadSentence(text: string | undefined): string | undefined {
+  if (!text) {
+    return undefined;
+  }
+  const match = text.match(/^.*?[.!?](\s|$)/);
+  return (match ? match[0] : text).trim();
 }
 
 export function AlertBanner({
@@ -148,6 +210,11 @@ export function AlertBanner({
   const canDecide = isAffectedTraveller || isOrganiser;
   const alternatives = pendingProposal?.alternatives ?? null;
   const hasAlternatives = Array.isArray(alternatives) && alternatives.length > 0;
+  const shown = (alternatives ?? []).slice(0, 2);   // respond accepts alternativeIndex 0 | 1
+  // Lower score = better (engine sorts alternatives ascending by score).
+  const bestIndex = shown.reduce((best, alt, i) => (alt.score < shown[best].score ? i : best), 0);
+  const travelMode =
+    live.journeys.find((j) => j.memberId === pendingProposal?.member)?.mode ?? "train";
 
   const heading = isAffectedTraveller
     ? pendingProposal?.message?.travellerSubject ?? "Your train is running late"
@@ -191,20 +258,35 @@ export function AlertBanner({
       {!collapsed && pendingProposal ? (
         <div className="stack-sm">
           {bodySubject ? <div style={{ fontWeight: 600 }}>{bodySubject}</div> : null}
-          {bodyText ? <p style={{ margin: 0 }}>{bodyText}</p> : null}
+          {bodyText ? (
+            <p style={{ margin: 0 }}>{hasAlternatives ? leadSentence(bodyText) : bodyText}</p>
+          ) : null}
 
           {hasAlternatives ? (
-            <div className="alt-grid">
-              {alternatives.slice(0, 2).map((alt, i) =>
-                renderAlternativeCard(alt, (i === 1 ? 1 : 0), canDecide, answering, (idx) =>
-                  onRespond(pendingProposal.proposalId, true, idx)
-                )
-              )}
-            </div>
+            <>
+              <div className="option-prompt">
+                {canDecide
+                  ? "Pick one option, or keep your current plan:"
+                  : `Waiting for ${affectedName} to choose:`}
+              </div>
+              <ol className="option-list">
+                {shown.map((alt, i) =>
+                  renderOptionRow(
+                    alt,
+                    i === 1 ? 1 : 0,
+                    travelMode,
+                    i === bestIndex,
+                    canDecide,
+                    answering,
+                    (idx) => onRespond(pendingProposal.proposalId, true, idx)
+                  )
+                )}
+              </ol>
+            </>
           ) : (
             <>
               {pendingProposal.type === "planB" && pendingProposal.option ? (
-                <div className="info-banner" style={{ padding: "8px 12px", background: "#FFFFFF" }}>
+                <div className="info-banner" style={{ padding: "8px 12px" }}>
                   <strong>Proposed Plan B:</strong>{" "}
                   {MODE_ICON[pendingProposal.option.mode]} {pendingProposal.option.mode} ·{" "}
                   {formatIstDateTime(pendingProposal.option.depart)} →{" "}
@@ -214,7 +296,7 @@ export function AlertBanner({
               ) : null}
 
               {pendingProposal.type === "shiftMeetup" && pendingProposal.newTargetEpoch ? (
-                <div className="info-banner" style={{ padding: "8px 12px", background: "#FFFFFF" }}>
+                <div className="info-banner" style={{ padding: "8px 12px" }}>
                   <strong>Proposed meetup shift:</strong>{" "}
                   {formatIstDateTime(pendingProposal.newTargetEpoch)} IST
                 </div>

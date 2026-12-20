@@ -116,7 +116,7 @@ def test_live_openmeteo_beyond_two_hours_one_batched_call(ddb_table, del_hubs, b
     results = [fog_at(h["code"], now + 6 * 3600 + 900) for h in del_hubs]
     assert all(r == (0.5, "forecast") for r in results)
     om_calls = [u for u in http.calls if "open-meteo" in u]
-    assert len(om_calls) == 1 and "timezone=Asia%2FKolkata" in om_calls[0] and "forecast_days=2" in om_calls[0]
+    assert len(om_calls) == 1 and "timezone=Asia%2FKolkata" in om_calls[0] and "forecast_days=3" in om_calls[0]
 
 
 def test_live_failure_falls_to_baseline(ddb_table, del_hubs, baseline):

@@ -139,6 +139,7 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     import chat
     import groups
     import members
+    import moments
     import planning
     import rooms
     import travel
@@ -172,6 +173,9 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         ("GET", "/groups/{groupId}/live"): lambda: travel.get_live(event, p["groupId"]),
         ("POST", "/groups/{groupId}/proposals/{proposalId}/respond"): lambda: travel.respond_proposal(event, p["groupId"], p["proposalId"], body),
         ("GET", "/confirm"): lambda: travel.confirm(event),
+        ("GET", "/groups/{groupId}/moments"): lambda: moments.get_moments(event, p["groupId"]),
+        ("POST", "/groups/{groupId}/moments/upload"): lambda: moments.create_upload(event, p["groupId"], body),
+        ("POST", "/groups/{groupId}/moments"): lambda: moments.post_moment(event, p["groupId"], body),
         ("POST", "/rooms"): lambda: rooms.create_room(event, body),
         ("POST", "/rooms/join"): lambda: rooms.join_room(event, body),
         ("GET", "/me/rooms"): lambda: rooms.my_rooms(event),

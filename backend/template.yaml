@@ -69,6 +69,31 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
 
+  # Moments photos (CONTRACTS.md §9): private, browser uploads via presigned POST, photos expire after 30 days.
+  MomentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [POST, GET]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireMoments
+            Status: Enabled
+            Prefix: moments/
+            ExpirationInDays: 30
+
   # ---------------------------------------------------------------- Shared code (converge_common)
   CommonLayer:
     Type: AWS::Serverless::LayerVersion
@@ -159,6 +184,7 @@ Resources:
           AGENT_FUNCTION_NAME: !Ref AgentFunction
           PREPARE_TRAVEL_FUNCTION_NAME: !Ref PrepareTravelFunction
           USER_POOL_ID: !Ref ConvergeUserPool
+          MOMENTS_BUCKET: !Ref MomentsBucket
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - StepFunctionsExecutionPolicy: { StateMachineName: !GetAtt PlanningStateMachine.Name }
@@ -177,6 +203,10 @@ Resources:
             - Effect: Allow
               Action: [iam:PassRole]
               Resource: !GetAtt SchedulerRole.Arn
+            # presigned POST (upload) and GET (view) are signed with this role, so it needs exactly these two
+            - Effect: Allow
+              Action: [s3:PutObject, s3:GetObject]
+              Resource: !Sub "${MomentsBucket.Arn}/moments/*"
       Events:
         CreateGroup:   { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups", Method: POST } }
         GetGroup:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}", Method: GET } }
@@ -189,6 +219,9 @@ Resources:
         GetLive:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/live", Method: GET } }
         RespondProposal: { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/proposals/{proposalId}/respond", Method: POST } }
         Confirm:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/confirm", Method: GET } }
+        GetMoments:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/moments", Method: GET } }
+        PostMoment:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/moments", Method: POST } }
+        MomentUpload:    { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/groups/{groupId}/moments/upload", Method: POST } }
         CreateRoom:      { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms", Method: POST, Auth: { Authorizer: CognitoAuth } } }
         JoinRoom:        { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/rooms/join", Method: POST, Auth: { Authorizer: CognitoAuth } } }
         MyRooms:         { Type: Api, Properties: { RestApiId: !Ref ConvergeApi, Path: "/me/rooms", Method: GET, Auth: { Authorizer: CognitoAuth } } }
@@ -248,6 +281,10 @@ Resources:
     Properties:
       CodeUri: src/core/
       Handler: handlers.weather_risk
+      Timeout: 60                       # live mode: Open-Meteo for every stop on every route (batched)
+      Environment:
+        Variables:
+          FOG_MODE: !Ref FogMode        # live = fog along the real route (routes.json); demo = mock risk + origin fog
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }   # reads + rewrites RUN#<runId>#OPTIONS with fog
         - S3ReadPolicy: { BucketName: !Ref DataBucket }

@@ -6,13 +6,18 @@ import type {
   FinalizeResponse,
   GetGroupResponse,
   GetMessagesResponse,
+  GetMomentsResponse,
   GetPlansResponse,
   JoinRoomRequest,
   JoinRoomResponse,
   LiveView,
+  Moment,
+  MomentUploadRequest,
+  MomentUploadResponse,
   MyRoomsResponse,
   PostMessageRequest,
   PostMessageResponse,
+  PostMomentRequest,
   RecordBookingRequest,
   RespondRequest,
   RoomView,
@@ -28,6 +33,10 @@ import { getSession } from "../session";
 import { ApiError } from "./errors";
 import {
   mockCreateGroup,
+  mockCreateMomentUpload,
+  mockGetMoments,
+  mockPostMoment,
+  mockUploadMomentPhoto,
   mockCreateRoom,
   mockFinalizeRoom,
   mockGetGroup,
@@ -313,4 +322,42 @@ export function finalizeRoom(groupId: string): Promise<FinalizeResponse> {
     auth: "cognito",
     body: {},
   });
+}
+
+// ---------------------------------------------------------------- Moments feed (CONTRACTS.md §9.3)
+export function getMoments(groupId: string): Promise<GetMomentsResponse> {
+  if (USE_MOCKS) {
+    return mockGetMoments(groupId);
+  }
+  return request<GetMomentsResponse>(`/groups/${groupId}/moments`, { method: "GET", groupId });
+}
+
+export function createMomentUpload(groupId: string, req: MomentUploadRequest): Promise<MomentUploadResponse> {
+  if (USE_MOCKS) {
+    return mockCreateMomentUpload(groupId, req);
+  }
+  return request<MomentUploadResponse>(`/groups/${groupId}/moments/upload`, { method: "POST", groupId, body: req });
+}
+
+/** Browser -> S3 directly with the presigned POST; S3 itself rejects a wrong type or a file over 5 MB. */
+export async function uploadMomentPhoto(upload: MomentUploadResponse, file: File): Promise<void> {
+  if (USE_MOCKS) {
+    return mockUploadMomentPhoto(upload, file);
+  }
+  const form = new FormData();
+  for (const [k, v] of Object.entries(upload.upload.fields)) {
+    form.append(k, v);
+  }
+  form.append("file", file); // S3 requires the file to be the last field
+  const res = await fetch(upload.upload.url, { method: "POST", body: form });
+  if (!res.ok) {
+    throw new ApiError(res.status, "Photo upload failed: use a JPEG or PNG under 5 MB.");
+  }
+}
+
+export function postMoment(groupId: string, req: PostMomentRequest): Promise<Moment> {
+  if (USE_MOCKS) {
+    return mockPostMoment(groupId, req);
+  }
+  return request<Moment>(`/groups/${groupId}/moments`, { method: "POST", groupId, body: req });
 }

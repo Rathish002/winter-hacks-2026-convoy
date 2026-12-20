@@ -86,7 +86,10 @@ export interface Alternative {
   kind: AlternativeKind; via: string | null; segments: Segment[]; arriveEpoch: number; extraCost: number; pOnTime: number;
   needsConcession: Relaxation | null; newTargetEpoch: number | null; score: number; summary: string;
 }
-export interface FogPoint { hub: string; at: number; fog: number; source: FogSource }
+export interface FogPoint {
+  hub: string; at: number; fog: number; source: FogSource;
+  name?: string; lat?: number; lon?: number;   // v2.2: present when the stop is known (real routes.json or hubs.json)
+}
 export interface ProposalMessage { subject: string; text: string; travellerSubject?: string; travellerText?: string }
 
 export interface Proposal {
@@ -188,3 +191,24 @@ export interface GetMessagesResponse { messages: ChatMessage[]; chatPhase: ChatP
 export interface PostMessageRequest { channel: "group" | "private"; text: string }
 export interface PostMessageResponse { msgId: string }
 export interface FinalizeResponse { finalizedBy: string[]; of: number; locked: boolean }
+
+// ---------------------------------------------------------------- v2.1 Moments feed (CONTRACTS.md §9)
+export type MomentSource = "member" | "converge";
+export type MomentEvent = "hub" | "delay" | "fog" | "reroute" | "arrived";
+export type MomentImageType = "image/jpeg" | "image/png";
+
+export interface Moment {
+  momentId: string; memberId: string; name: string; source: MomentSource;
+  text: string; stop: string | null; ts: number;
+  photoKey: string | null; photoUrl: string | null;   // photoUrl: presigned GET, only in API responses
+  event: MomentEvent | null;                          // auto moments only
+}
+export interface GetMomentsResponse { moments: Moment[] }
+export interface MomentUploadRequest { memberId: string; contentType: MomentImageType }
+export interface MomentUploadResponse {
+  momentId: string; photoKey: string; upload: { url: string; fields: Record<string, string> };
+  maxBytes: number; expiresIn: number;
+}
+export interface PostMomentRequest {
+  memberId: string; text: string; stop?: string | null; momentId?: string; photoKey?: string | null;
+}

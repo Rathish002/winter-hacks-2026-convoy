@@ -4,8 +4,9 @@ import { formatIstDateTime, formatIstTime, formatSignedDelay } from "../../utils
 import { StatusPill } from "../StatusPill";
 
 interface JourneyListProps {
-  meetupTargetEpoch: number;
   journeys: LiveJourney[];
+  nowEpoch: number;
+  currentMemberId?: string;
 }
 
 const MODE_ICON: Record<Mode, string> = {
@@ -21,6 +22,20 @@ const SOURCE_LABEL: Record<FogSource, string> = {
   demo: "demo",
 };
 
+const CHECKIN_LABEL: Record<string, string> = {
+  moving: "🟢 moving",
+  crawling: "🐢 crawling",
+  stuck: "🛑 stuck",
+};
+
+const SIGNAL_LABEL: Record<string, string> = {
+  gps: "📍 location ping",
+  checkin: "check-in",
+  official: "📢 official status",
+  arrived: "🏁 arrived",
+  cancelled: "✕ cancelled",
+};
+
 function fogChip(fog: number): { label: string; className: string } {
   if (fog >= 0.8) {
     return { label: "dense", className: "pill pill-red" };
@@ -29,6 +44,23 @@ function fogChip(fog: number): { label: string; className: string } {
     return { label: "moderate", className: "pill pill-amber" };
   }
   return { label: "clear", className: "pill pill-green" };
+}
+
+/** Same thresholds as the map colours, so a card and its map marker always agree. */
+export function riskTone(j: LiveJourney): { tone: "green" | "amber" | "red"; label: string } {
+  if (j.status === "ARRIVED") {
+    return { tone: "green", label: "Arrived" };
+  }
+  if (j.status === "CANCELLED") {
+    return { tone: "red", label: "Cancelled" };
+  }
+  if (j.pMiss === null || j.pMiss < 0.3) {
+    return { tone: "green", label: "On track" };
+  }
+  if (j.pMiss < 0.6) {
+    return { tone: "amber", label: "Watch" };
+  }
+  return { tone: "red", label: "At risk" };
 }
 
 function hubDisplayName(code: string): string {
@@ -41,22 +73,36 @@ function hubDisplayName(code: string): string {
   return code;
 }
 
+function agoLabel(ts: number, nowEpoch: number): string {
+  const min = Math.max(0, Math.round((nowEpoch - ts) / 60));
+  if (min < 1) {
+    return "just now";
+  }
+  if (min < 60) {
+    return `${min} min ago`;
+  }
+  return `${Math.floor(min / 60)} h ${min % 60} m ago`;
+}
+
 function renderFogAhead(fogAhead: FogPoint[] | undefined) {
   if (!fogAhead || fogAhead.length === 0) {
     return null;
   }
+  const worst = fogAhead.reduce((m, fp) => Math.max(m, fp.fog), 0);
+  const worstChip = fogChip(worst);
   return (
-    <div className="stack-sm">
-      <span className="muted" style={{ fontSize: "0.78rem", fontWeight: 600 }}>
-        Fog ahead
-      </span>
+    <details className="fog-details">
+      <summary>
+        Fog ahead · {fogAhead.length} hub{fogAhead.length === 1 ? "" : "s"} ·{" "}
+        <span className={worstChip.className}>worst: {worstChip.label}</span>
+      </summary>
       <div className="fog-strip">
         {fogAhead.map((fp) => {
           const chip = fogChip(fp.fog);
           return (
             <span key={`${fp.hub}-${fp.at}`} className="fog-node">
               <span>
-                <strong>{hubDisplayName(fp.hub)}</strong> {formatIstTime(fp.at)}
+                <strong>{fp.name ?? hubDisplayName(fp.hub)}</strong> {formatIstTime(fp.at)}
               </span>
               <span className={chip.className}>{chip.label}</span>
               <span className="fog-source">{SOURCE_LABEL[fp.source]}</span>
@@ -64,78 +110,124 @@ function renderFogAhead(fogAhead: FogPoint[] | undefined) {
           );
         })}
       </div>
-    </div>
+    </details>
   );
 }
 
-export function JourneyList({ meetupTargetEpoch, journeys }: JourneyListProps) {
+/** Share of the journey done: 0 at departure, 1 at the (estimated) arrival. */
+function progressOf(j: LiveJourney, nowEpoch: number): number {
+  if (j.status === "ARRIVED") {
+    return 1;
+  }
+  const end = j.etaEpoch ?? j.scheduledArrive;
+  if (end <= j.depart) {
+    return nowEpoch >= end ? 1 : 0;
+  }
+  return Math.min(1, Math.max(0, (nowEpoch - j.depart) / (end - j.depart)));
+}
+
+export function JourneyList({ journeys, nowEpoch, currentMemberId }: JourneyListProps) {
+  // Riskiest traveller first, so the person who needs attention is at the top.
+  const ordered = [...journeys].sort((a, b) => (b.pMiss ?? -1) - (a.pMiss ?? -1));
+
   return (
-    <section className="stack-md">
-      <div className="info-banner row-between">
-        <strong>Meetup: {formatIstDateTime(meetupTargetEpoch)} IST</strong>
-        <span className="muted">{journeys.length} travellers</span>
-      </div>
+    <section className="traveller-list" aria-label="Travellers">
+      {ordered.map((j) => {
+        const risk = riskTone(j);
+        const isMe = j.memberId === currentMemberId;
+        const progress = progressOf(j, nowEpoch);
+        const end = j.etaEpoch ?? j.scheduledArrive;
+        const sd = j.forecast?.sdMin ?? j.estimate?.sdMin ?? null;
+        const staleness = j.estimate?.stalenessMin ?? null;
+        const isStale = staleness !== null && staleness > 30;
+        const pMissPct = j.pMiss !== null ? `${Math.round(j.pMiss * 100)}%` : "—";
+        const notStarted = nowEpoch < j.depart && j.status !== "ARRIVED";
 
-      <div className="journey-grid">
-        {journeys.map((j) => {
-          const etaLabel =
-            j.etaEpoch !== null && (j.forecast || j.estimate)
-              ? `ETA ${formatIstTime(j.etaEpoch)} ± ${j.forecast?.sdMin ?? j.estimate?.sdMin ?? 0} min`
-              : `Scheduled ${formatIstDateTime(j.scheduledArrive)} IST`;
-
-          const staleness = j.estimate?.stalenessMin ?? null;
-          const isStale = staleness !== null && staleness > 30;
-          const pMissPct = j.pMiss !== null ? `${Math.round(j.pMiss * 100)}%` : "—";
-
-          return (
-            <article key={j.memberId} className="card stack-sm" style={{ padding: "16px" }}>
-              <div className="row-between">
-                <div>
-                  <strong>
-                    {MODE_ICON[j.mode]} {j.name}
-                  </strong>{" "}
-                  <span className="muted">({j.origin})</span>
-                </div>
+        return (
+          <article
+            key={j.memberId}
+            className={`traveller-card tone-${risk.tone}${isMe ? " is-me" : ""}`}
+          >
+            <div className="traveller-head">
+              <span className={`traveller-avatar tone-${risk.tone}`} aria-hidden>
+                {MODE_ICON[j.mode]}
+              </span>
+              <div className="traveller-name">
+                <strong>{j.name}</strong>
+                {isMe ? <span className="you-tag">you</span> : null}
+                <span className="muted">
+                  {j.origin} → GOA · {j.mode}
+                </span>
+              </div>
+              <div className="traveller-badges">
+                <span className={`risk-badge tone-${risk.tone}`}>
+                  {risk.label} · {pMissPct}
+                </span>
                 <StatusPill status={j.status} />
               </div>
+            </div>
 
-              <div style={{ fontWeight: 600 }}>{etaLabel}</div>
-
-              {j.forecast && j.estimate ? (
-                <div style={{ fontSize: "0.86rem" }}>
-                  Now: <strong>{formatSignedDelay(j.estimate.delayMin)}</strong> · Forecast at Goa:{" "}
-                  <strong>
-                    {formatSignedDelay(j.forecast.delayMin)} ± {j.forecast.sdMin} m
-                  </strong>
-                </div>
-              ) : null}
-
-              <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                <span className={isStale ? "stale-warn" : "muted"}>
-                  {staleness !== null ? `last update ${staleness} min ago` : "no live estimate yet"}
-                </span>
-                <span>
-                  P(miss): <strong>{pMissPct}</strong>
-                </span>
-              </div>
-
-              <div className="muted" style={{ fontSize: "0.82rem" }}>
-                {j.lastSignal ? (
+            <div className="progress-track" aria-label={`${Math.round(progress * 100)}% of journey done`}>
+              <div className={`progress-fill tone-${risk.tone}`} style={{ width: `${progress * 100}%` }} />
+              <span className="progress-icon" style={{ left: `${progress * 100}%` }} aria-hidden>
+                {MODE_ICON[j.mode]}
+              </span>
+            </div>
+            <div className="progress-labels">
+              <span>
+                {notStarted ? "Departs " : "Left "}
+                {formatIstTime(j.depart)}
+              </span>
+              <span>
+                {j.etaEpoch !== null && sd !== null ? (
                   <>
-                    Last signal: {j.lastSignal.type}
-                    {j.lastSignal.status ? ` (${j.lastSignal.status})` : ""} at{" "}
-                    {formatIstTime(j.lastSignal.ts)} IST
+                    ETA <strong>{formatIstTime(end)}</strong> ± {sd} min
                   </>
                 ) : (
-                  "No signals yet"
+                  <>Due {formatIstDateTime(j.scheduledArrive)}</>
                 )}
-              </div>
+              </span>
+            </div>
 
-              {renderFogAhead(j.fogAhead)}
-            </article>
-          );
-        })}
-      </div>
+            {j.estimate ? (
+              <div className="delay-row">
+                <span className="delay-chip">
+                  Now <strong>{formatSignedDelay(j.estimate.delayMin)}</strong>
+                </span>
+                {j.forecast ? (
+                  <span className="delay-chip">
+                    At Goa{" "}
+                    <strong>
+                      {formatSignedDelay(j.forecast.delayMin)} ± {j.forecast.sdMin} m
+                    </strong>
+                  </span>
+                ) : null}
+                {j.nextHub ? (
+                  <span className="delay-chip">
+                    Next: {j.fogAhead?.find((fp) => fp.hub === j.nextHub)?.name ?? hubDisplayName(j.nextHub)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="signal-row">
+              {j.lastSignal ? (
+                <span>
+                  {j.lastSignal.status
+                    ? CHECKIN_LABEL[j.lastSignal.status] ?? j.lastSignal.status
+                    : SIGNAL_LABEL[j.lastSignal.type] ?? j.lastSignal.type}{" "}
+                  · {agoLabel(j.lastSignal.ts, nowEpoch)}
+                </span>
+              ) : (
+                <span className="muted">No updates from {j.name} yet</span>
+              )}
+              {isStale ? <span className="stale-warn">⚠ quiet for {staleness} min</span> : null}
+            </div>
+
+            {renderFogAhead(j.fogAhead)}
+          </article>
+        );
+      })}
     </section>
   );
 }
