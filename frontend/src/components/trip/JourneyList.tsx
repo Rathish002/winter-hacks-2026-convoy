@@ -221,6 +221,13 @@ export function JourneyList({ journeys, nowEpoch, currentMemberId }: JourneyList
               ) : (
                 <span className="muted">No updates from {j.name} yet</span>
               )}
+              {j.lastFix ? (
+                <span title={`${j.lastFix.lat.toFixed(4)}, ${j.lastFix.lon.toFixed(4)}`}>
+                  📍 GPS · {agoLabel(j.lastFix.ts, nowEpoch)}
+                </span>
+              ) : (
+                <span className="muted">📍 no GPS: timetable estimate</span>
+              )}
               {isStale ? <span className="stale-warn">⚠ quiet for {staleness} min</span> : null}
             </div>
 

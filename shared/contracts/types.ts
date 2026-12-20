@@ -105,6 +105,7 @@ export interface LiveJourney {
   pMiss: number | null; etaEpoch: number | null;
   lastSignal: { type: SignalType; ts: number; status?: CheckinStatus } | null;
   forecast?: { delayMin: number; sdMin: number } | null; nextHub?: string | null; fogAhead?: FogPoint[];   // v1.1
+  lastFix?: { lat: number; lon: number; ts: number } | null;   // v2.3: newest GPS ping (≤6 h old)
 }
 
 export interface LiveView {
