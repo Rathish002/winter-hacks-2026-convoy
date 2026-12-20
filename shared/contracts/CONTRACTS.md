@@ -235,6 +235,18 @@ The seed script uploads it to S3 as `data/hubs.json` (Lambdas read it from there
 Hub airports may appear as `Option.origin` in `data/options.json` (e.g. `BDQ` flights to Goa). `Option.origin` is therefore
 a CityCode **or** a hub airport code.
 
+**v2.2 — real route stops (`data/routes.json`, owner R5, built by `tools/routes/build_routes.py`).** Same hub shape, keyed
+`"train:<number>:<CITY>"` (real halts and timetable progress from datameet/railways, CC0), `"bus:<CITY>"` (OSRM road route,
+OpenStreetMap ODbL, sampled every 1/8 of the distance, named after the nearest major station) and `"flight:<CITY>"`
+(departure airport). `fogZone` there is a latitude heuristic. Which stops a journey uses (`fog.journey_hubs`):
+`FOG_MODE=live` → its `routes.json` entry (key from `optionId` / origin / mode) if present, else `hubs.json`;
+`FOG_MODE=demo` → always `hubs.json` (MOCK, so the scripted demo story is unchanged).
+**Planning (live):** WeatherRisk sets each option's `risk.fogExposure` to the time-weighted Open-Meteo fog at its stops
+at the hours they are passed (16-day forecast, baseline beyond it) and swaps it into the mock delay model with the
+generator's coefficients (no double counting). The run item records `fogSource: "route"`; `fogForecast[city]` = mean
+route fog of that city's options. Demo mode, or no routes.json: the v1 origin-city adjustment.
+**Monitor:** `FogPoint` may carry `name`, `lat`, `lon` of the stop so the UI can draw the real route.
+
 ### 7.2 Segment and Alternative
 ```json
 Segment     = { "mode": "train|flight|bus|taxi", "from": "BRC", "to": "GOA", "depart": 1766500000, "arrive": 1766505000,
@@ -370,3 +382,45 @@ Events may repeat or arrive out of order: the agent answers each user msgId at m
 API: `USER_POOL_ID` (authorizer), plus the v1 set. Agent: `PLANNING_SM_ARN_PARAM` = SSM parameter name `/converge/<stage>/planning-sm-arn` holding the PlanningStateMachine ARN (an SSM indirection avoids a CloudFormation circular dependency).
 Frontend: `VITE_USER_POOL_ID`, `VITE_USER_POOL_CLIENT_ID`. With `VITE_USE_MOCKS=true` login is skipped (fake user) and
 `/rooms/**` serves `fixtures/room.json` and `fixtures/messages.json` (filter by `channel`).
+
+## 9. v2.1 — Moments feed (photos + updates while travelling)
+
+A group feed shown on the trip page. **Manual** moments are posted by travellers (optional photo, note, current stop).
+**Automatic** moments are written by the monitor (`assess_risk`, Rathish) when something notable happens.
+
+### 9.1 Storage
+| SK | What | Writer | Reader |
+|---|---|---|---|
+| `MOMENT#<ts>#<momentId>` | Moment (TTL 30 days) | API (manual), R3 `assess_risk` (auto) | API `GET /moments` |
+| `MOMENTKEY#<memberId>#<eventKey>` | dedupe marker for auto moments, written with `attribute_not_exists(PK)` (TTL 30 days) | R3 | R3 |
+| `MOMENTSTATE#<memberId>` | last reported `{ delayMin, nextHub, fog, status, optionId }` (TTL 30 days) | R3 | R3 |
+
+Photos live in the private **MomentsBucket** (not DataBucket: it needs browser CORS, a 30-day expiry and its own
+least-privilege policy) under `moments/<groupId>/<momentId>.<jpg|png>`. They are never public: the API returns a
+presigned GET URL (`photoUrl`, valid 15 min) with each moment.
+
+### 9.2 Shapes
+```ts
+type MomentSource = "member" | "converge";
+type MomentEvent = "hub" | "delay" | "fog" | "reroute" | "arrived";      // auto moments only
+Moment = { momentId, memberId, name, source, text, stop: string | null, ts,
+           photoKey: string | null, photoUrl: string | null,             // photoUrl only in API responses
+           event: MomentEvent | null }
+```
+Auto event keys (one moment per member per key): `hub:<hubCode>` (passed a hub), `delay:<15-min bucket>` (current delay
+moved ≥ 15 min since the last delay moment), `fog:<hubCode>:<clear|moderate|dense>` (fog band at the next hub changed),
+`reroute:<optionId>` (journey REPLANNED after an accepted Plan B), `arrived`. Text is templated, e.g.
+"Rohan passed Vadodara, 40 min behind", "Fog clearing near Panvel".
+
+### 9.3 REST (owner Vimal) — same auth as `/live` (invite token or room membership)
+| # | Method + path | Request | Response |
+|---|---|---|---|
+| 19 | `GET /groups/{groupId}/moments` | – | 200 `{ moments: Moment[] }` newest first, max 100 |
+| 20 | `POST /groups/{groupId}/moments/upload` | `{ memberId, contentType: "image/jpeg" \| "image/png" }` | 200 `{ momentId, photoKey, upload: { url, fields }, maxBytes: 5242880, expiresIn: 300 }` |
+| 21 | `POST /groups/{groupId}/moments` | `{ memberId, text, stop?, momentId?, photoKey? }` | 201 `Moment` · 400 bad text / photo not uploaded |
+
+Upload is a **presigned POST** (not PUT): only a POST policy lets S3 itself enforce the limits. Conditions:
+`key` = photoKey exactly, `Content-Type` = contentType exactly, `content-length-range` 1..5 MB. The client posts
+`fields` + `file` as multipart/form-data to `url`, then calls #21 with the same `momentId` and `photoKey`; the API
+checks the object exists (HeadObject) before saving. `text` 0–140 chars (required if no photo), `stop` ≤ 60 chars.
+In a room, the caller may only post as their own memberId.

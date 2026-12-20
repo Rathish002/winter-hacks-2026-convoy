@@ -8,10 +8,12 @@ import { StatusPill } from "../components/StatusPill";
 import { Toast } from "../components/Toast";
 import { AlertBanner } from "../components/trip/AlertBanner";
 import { DemoPanel } from "../components/trip/DemoPanel";
-import { JourneyList } from "../components/trip/JourneyList";
+import { JourneyList, riskTone } from "../components/trip/JourneyList";
+import { MomentsPanel } from "../components/trip/MomentsPanel";
 import { MyJourney } from "../components/trip/MyJourney";
 import { TripMap } from "../components/trip/TripMap";
 import { captureTokenFromUrl, getSession, updateSession } from "../session";
+import { formatIstDateTime, formatIstTime, formatSignedDelay } from "../utils/format";
 
 function formatUpdatedAgo(updatedAtEpoch: number, nowEpoch: number): string {
   const diffMin = Math.max(0, Math.round((nowEpoch - updatedAtEpoch) / 60));
@@ -19,6 +21,19 @@ function formatUpdatedAgo(updatedAtEpoch: number, nowEpoch: number): string {
     return "Updated just now";
   }
   return `Updated ${diffMin} min ago`;
+}
+
+function formatCountdown(seconds: number): string {
+  if (seconds <= 0) {
+    return "now";
+  }
+  const min = Math.floor(seconds / 60);
+  const days = Math.floor(min / 1440);
+  const hours = Math.floor((min % 1440) / 60);
+  if (days > 0) {
+    return `${days}d ${hours}h`;
+  }
+  return hours > 0 ? `${hours}h ${min % 60}m` : `${min % 60}m`;
 }
 
 export function Trip() {
@@ -35,6 +50,7 @@ export function Trip() {
 
   const session = groupId ? getSession(groupId) : null;
   const isDemo = searchParams.get("demo") === "1";
+  const momentsOpen = searchParams.get("panel") === "moments";   // toggled by the "Moments" button in the top bar
   const [viewerOverride, setViewerOverride] = useState<string | undefined>(() => {
     const asParam = searchParams.get("as");
     if (asParam !== null) {
@@ -164,8 +180,15 @@ export function Trip() {
     }
   }
 
+  const latestEta = live.journeys.reduce<number | null>((m, j) => {
+    const end = j.status === "CANCELLED" ? null : j.etaEpoch ?? j.scheduledArrive;
+    return end === null ? m : Math.max(m ?? end, end);
+  }, null);
+  const atRisk = live.journeys.filter((j) => riskTone(j).tone !== "green").length;
+  const arrived = live.journeys.filter((j) => j.status === "ARRIVED").length;
+
   return (
-    <div className="stack-md">
+    <div className="trip-dash">
       <AlertBanner
         live={live}
         currentMemberId={currentMemberId}
@@ -175,35 +198,75 @@ export function Trip() {
         onRespond={(pid, accept, idx) => void handleRespond(pid, accept, idx)}
       />
 
-      <div className="row-between">
-        <div>
-          <h1>Live trip monitor</h1>
-          <Link to={`/g/${groupId}/plans`} className="muted">
-            ← View locked plan
-          </Link>
-        </div>
-        <div className="row-wrap">
-          <span className="muted" style={{ fontSize: "0.85rem" }}>
-            {formatUpdatedAgo(live.updatedAt, nowEpoch)}
-          </span>
-          <StatusPill status={live.status} />
-        </div>
-      </div>
-
       <ErrorBanner message={error} />
 
-      <TripMap journeys={live.journeys} nowEpoch={nowEpoch} />
+      <div className="trip-dash-grid">
+        <div className="trip-dash-map">
+          <TripMap journeys={live.journeys} nowEpoch={nowEpoch} />
+        </div>
 
-      <JourneyList meetupTargetEpoch={live.meetupTargetEpoch} journeys={live.journeys} />
+        <aside className="trip-dash-side">
+          {momentsOpen ? (
+            <MomentsPanel
+              groupId={groupId}
+              journeys={live.journeys}
+              currentMemberId={currentMemberId}
+              nowEpoch={nowEpoch}
+              onNotify={(msg) => setToast(msg)}
+            />
+          ) : (
+            <>
+            <header className="trip-hero">
+              <div className="row-between">
+                <div>
+                  <span className="dock-kicker">Live trip monitor</span>
+                  <h1 className="trip-hero-title">
+                    Meetup in <span className="countdown">{formatCountdown(live.meetupTargetEpoch - nowEpoch)}</span>
+                  </h1>
+                  <span className="muted">{formatIstDateTime(live.meetupTargetEpoch)} IST · Goa</span>
+                </div>
+                <div className="trip-hero-status">
+                  <StatusPill status={live.status} />
+                  <span className="muted">{formatUpdatedAgo(live.updatedAt, nowEpoch)}</span>
+                </div>
+              </div>
+              <div className="hero-stats">
+                <span className={`hero-stat ${atRisk ? "tone-amber" : "tone-green"}`}>
+                  {atRisk
+                    ? `⚠ ${atRisk} traveller${atRisk === 1 ? "" : "s"} need${atRisk === 1 ? "s" : ""} attention`
+                    : "✓ Everyone on track"}
+                </span>
+                <span className="hero-stat">
+                  🏁 {arrived}/{live.journeys.length} arrived
+                </span>
+                {latestEta !== null ? (
+                  <span className="hero-stat">
+                    Last arrival {formatIstTime(latestEta)}
+                    {latestEta > live.meetupTargetEpoch
+                      ? ` (${formatSignedDelay((latestEta - live.meetupTargetEpoch) / 60)} vs meetup)`
+                      : ""}
+                  </span>
+                ) : null}
+              </div>
+              <Link to={`/g/${groupId}/plans`} className="hero-link">
+                ← View locked plan
+              </Link>
+            </header>
 
-      <MyJourney
-        groupId={groupId}
-        journeys={live.journeys}
-        sessionMemberId={currentMemberId}
-        nowEpoch={nowEpoch}
-        onUpdated={fetchLive}
-        onNotify={(msg) => setToast(msg)}
-      />
+            <JourneyList journeys={live.journeys} nowEpoch={nowEpoch} currentMemberId={currentMemberId} />
+
+            <MyJourney
+              groupId={groupId}
+              journeys={live.journeys}
+              sessionMemberId={currentMemberId}
+              nowEpoch={nowEpoch}
+              onUpdated={fetchLive}
+              onNotify={(msg) => setToast(msg)}
+            />
+            </>
+          )}
+        </aside>
+      </div>
 
       {isDemo ? (
         <DemoPanel

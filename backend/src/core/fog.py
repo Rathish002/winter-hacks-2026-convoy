@@ -33,6 +33,7 @@ STATUTE_MILE_M = 1609.344
 
 _hubs_cache: tuple[str, dict] | None = None        # (bucket, hubs.json)
 _scenario_cache: tuple[str, dict] | None = None    # (bucket, fog_scenario.json)
+_routes_cache: tuple[str, dict | None] | None = None   # (bucket, routes.json or None when it is missing)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -66,6 +67,89 @@ def route_key(journey: dict) -> str:
 def route_hubs(hubs_doc: dict, journey: dict) -> list[dict]:
     """Ordered hubs of the journey's route; [] when the route is not mapped (caller uses the no-hubs fallback)."""
     return list((hubs_doc.get("routes") or {}).get(route_key(journey)) or [])
+
+
+def load_routes() -> dict | None:
+    """S3 data/routes.json (built by tools/routes/build_routes.py from datameet timetables + OSRM roads), or None."""
+    global _routes_cache
+    b = store.bucket()
+    if _routes_cache is None or _routes_cache[0] != b:
+        try:
+            _routes_cache = (b, _s3_json("data/routes.json"))
+        except Exception:                               # noqa: BLE001 - not uploaded -> hubs.json routes
+            _routes_cache = (b, None)
+    return _routes_cache[1]
+
+
+def live_route_key(journey: dict) -> str:
+    """routes.json key: real trains by number + boarding city (optionId "<CITY>-train-<day>-<number>-<class>"),
+    buses and flights by city."""
+    mode, origin = journey.get("mode"), journey.get("origin")
+    parts = str(journey.get("optionId") or "").split("-")
+    if mode == "train" and len(parts) >= 4 and parts[3].isdigit():
+        return f"train:{parts[3]}:{origin}"
+    return f"{mode}:{origin}"
+
+
+def journey_hubs(journey: dict, hubs_doc: dict | None, mode: str, routes_doc: dict | None = None) -> list[dict]:
+    """The stops to forecast fog at. live: the real route from routes.json when it has this journey;
+    demo (or no real route): the hand-made hubs.json routes, so the scripted demo story stays the same."""
+    if mode == "live":
+        routes = routes_doc if routes_doc is not None else load_routes()
+        real = ((routes or {}).get("routes") or {}).get(live_route_key(journey))
+        if real:
+            return list(real)
+    return route_hubs(hubs_doc or {}, journey)
+
+
+def openmeteo_series(points: list[dict], days: int = 16, http_get=None, batch: int = 50) -> dict:
+    """Hourly visibility for many points, batched Open-Meteo calls: {code: {hour epoch (str): visibility m}}.
+    points: [{"code", "lat", "lon"}]. A failed batch is simply missing (callers fall back to the baseline)."""
+    get = http_get or _http_json
+    out: dict = {}
+    unique = list({p["code"]: p for p in points}.values())
+    for i in range(0, len(unique), batch):
+        chunk = unique[i:i + batch]
+        url = (f"{OPEN_METEO_URL}?latitude={','.join(str(p['lat']) for p in chunk)}"
+               f"&longitude={','.join(str(p['lon']) for p in chunk)}"
+               f"&hourly=visibility&forecast_days={days}&timezone=Asia%2FKolkata&timeformat=unixtime")
+        try:
+            body = get(url)
+            results = body if isinstance(body, list) else [body]
+            for p, res in zip(chunk, results):
+                hourly = res.get("hourly") or {}
+                series = {str(int(t)): v for t, v in zip(hourly.get("time") or [], hourly.get("visibility") or [])
+                          if v is not None}
+                if series:
+                    out[p["code"]] = series
+        except Exception:                               # noqa: BLE001
+            continue
+    return out
+
+
+# The mock risk contains a typical-fog term (tools/mockdata risk_from_fog: mu += k x fog, pCancel += c x fog; flights
+# only when departing 05-10 IST). refog_risk swaps that typical fog for another value with the same coefficients:
+# planning swaps in the live route fog; the monitor swaps in 0 when its forecast adds the fog ahead itself.
+FOG_COEF = {"train": (1.8, 0.04), "flight": (1.2, 0.06), "bus": (0.6, 0.0)}
+EARLY_FLIGHT_HOURS = range(5, 11)
+MIN_P_CANCEL = 0.001
+
+
+def refog_risk(risk: dict, mode: str, depart_epoch: int, new_fog: float) -> dict:
+    r = dict(risk)
+    k_mu, k_pc = FOG_COEF.get(mode, (0.0, 0.0))
+    if mode == "flight" and _ist_minutes(depart_epoch) // 60 not in EARLY_FLIGHT_HOURS:
+        k_mu = k_pc = 0.0
+    delta = new_fog - float(r.get("fogExposure", 0.0))
+    r["mu"] = round(r["mu"] + k_mu * delta, 3)
+    r["pCancel"] = round(min(max(r["pCancel"] + k_pc * delta, MIN_P_CANCEL), 0.5), 4)
+    r["fogExposure"] = round(new_fog, 3)
+    return r
+
+
+def visibility_at(series: dict, epoch: int) -> float | None:
+    """Value of the hourly slot containing epoch (slots start at IST full hours)."""
+    return next((v for t, v in series.items() if int(t) <= epoch < int(t) + HOUR), None)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -213,7 +297,7 @@ class _LiveFog:
             if missing:
                 url = (f"{OPEN_METEO_URL}?latitude={','.join(str(h['lat']) for h in missing)}"
                        f"&longitude={','.join(str(h['lon']) for h in missing)}"
-                       f"&hourly=visibility&forecast_days=2&timezone=Asia%2FKolkata&timeformat=unixtime")
+                       f"&hourly=visibility&forecast_days=3&timezone=Asia%2FKolkata&timeformat=unixtime")
                 try:
                     body = self.http_get(url)
                     results = body if isinstance(body, list) else [body]   # 1 location -> object, n -> list

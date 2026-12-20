@@ -211,11 +211,14 @@ class Alternative(TypedDict):
     summary: str
 
 
-class FogPoint(TypedDict):
+class FogPoint(TypedDict, total=False):   # hub/at/fog/source always set; name/lat/lon v2.2 optional
     hub: str
     at: int
     fog: float
     source: FogSource
+    name: str
+    lat: float
+    lon: float
 
 
 class Proposal(TypedDict, total=False):
@@ -380,3 +383,48 @@ def new_msg_id(epoch_ms: int, rand4: str) -> str:
 def is_room_code(code: str) -> bool:
     return (isinstance(code, str) and len(code) == ROOM_CODE_LENGTH
             and all(c in ROOM_CODE_ALPHABET for c in code.upper()))
+
+
+# ---------------------------------------------------------------- v2.1 Moments feed (CONTRACTS.md §9)
+MomentSource = Literal["member", "converge"]
+MomentEvent = Literal["hub", "delay", "fog", "reroute", "arrived"]
+
+MOMENT_SOURCES = ("member", "converge")
+MOMENT_EVENTS = ("hub", "delay", "fog", "reroute", "arrived")
+MOMENT_IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png"}
+MOMENT_MAX_BYTES = 5 * 1024 * 1024
+MOMENT_TEXT_MAX = 140
+MOMENT_STOP_MAX = 60
+MOMENT_UPLOAD_EXPIRES_S = 300
+MOMENT_PHOTO_URL_EXPIRES_S = 900
+MOMENT_FEED_LIMIT = 100
+TTL_DAYS["MOMENT"] = 30
+
+
+class Moment(TypedDict):
+    momentId: str
+    memberId: str
+    name: str
+    source: MomentSource
+    text: str
+    stop: Optional[str]
+    ts: int
+    photoKey: Optional[str]
+    photoUrl: Optional[str]          # presigned GET, only in API responses (never stored)
+    event: Optional[MomentEvent]
+
+
+def moment_sk(ts: int, moment_id: str) -> str:
+    return f"MOMENT#{int(ts)}#{moment_id}"
+
+
+def moment_key_sk(member_id: str, event_key: str) -> str:
+    return f"MOMENTKEY#{member_id}#{event_key}"
+
+
+def moment_state_sk(member_id: str) -> str:
+    return f"MOMENTSTATE#{member_id}"
+
+
+def moment_photo_key(group_id: str, moment_id: str, content_type: str) -> str:
+    return f"moments/{group_id}/{moment_id}.{MOMENT_IMAGE_TYPES[content_type]}"

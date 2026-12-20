@@ -82,6 +82,26 @@ function cityIcon(label: string, isGoa = false): L.DivIcon {
   });
 }
 
+/** Real stops ahead (live mode: fogAhead carries name + position from routes.json), else the MOCK hubs.json route. */
+function journeyHubs(j: LiveJourney): Hub[] {
+  const real = (j.fogAhead ?? []).filter((fp) => fp.lat !== undefined && fp.lon !== undefined);
+  if (real.length > 0) {
+    return real.map((fp) => ({
+      code: fp.hub,
+      name: fp.name ?? fp.hub,
+      lat: fp.lat as number,
+      lon: fp.lon as number,
+      progress: 0,
+      airport: null,
+      metarIcao: null,
+      roadKmToGoa: 0,
+      transferMinToAirport: null,
+      fogZone: "low",
+    }));
+  }
+  return routeHubsFor(j.origin, j.mode);
+}
+
 function routeHubsFor(origin: string, mode: Mode): Hub[] {
   const key = `${origin}-${mode}`;
   const routes = hubsData.routes as Record<string, Hub[]>;
@@ -100,6 +120,18 @@ function FitBounds({ coords }: { coords: Array<[number, number]> }) {
     map.fitBounds(bounds, { padding: [36, 36], maxZoom: 7 });
   }, [key, map, coords]);
 
+  return null;
+}
+
+// Leaflet measures its container once; re-measure whenever the dashboard panel resizes.
+function AutoResize() {
+  const map = useMap();
+  useEffect(() => {
+    const el = map.getContainer();
+    const observer = new ResizeObserver(() => map.invalidateSize());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [map]);
   return null;
 }
 
@@ -129,21 +161,25 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
   );
 
   return (
-    <section className="card stack-sm">
+    <section className="card stack-sm trip-map-card">
       <div className="row-between">
         <h2 style={{ fontSize: "1.1rem" }}>Live route map</h2>
-        <span className="muted" style={{ fontSize: "0.82rem" }}>
-          Shaded circle = ETA uncertainty · Dots = route hubs
-        </span>
+        <div className="map-legend" aria-label="Map legend">
+          <span><i style={{ background: "#3C8D5A" }} /> on track / clear</span>
+          <span><i style={{ background: "#F2A93B" }} /> watch / fog</span>
+          <span><i style={{ background: "#C8433A" }} /> at risk / dense fog</span>
+          <span><i className="legend-ring" /> ETA uncertainty</span>
+        </div>
       </div>
 
       <div className="trip-map-wrap">
-        <MapContainer center={[21.0, 78.0]} zoom={5} scrollWheelZoom={false}>
+        <MapContainer center={[21.0, 78.0]} zoom={5} scrollWheelZoom>
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
           <FitBounds coords={boundCoords} />
+          <AutoResize />
 
           {/* Destination: Goa */}
           <Marker position={goaPos} icon={cityIcon("GOA", true)}>
@@ -169,7 +205,7 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
             }
             const originPos: [number, number] = [origin.lat, origin.lon];
             const color = riskColor(j.pMiss);
-            const hubs = routeHubsFor(j.origin, j.mode);
+            const hubs = journeyHubs(j);
             const fogByHub = new Map<string, FogPoint>((j.fogAhead ?? []).map((fp) => [fp.hub, fp]));
             const routePath: Array<[number, number]> = [
               originPos,
