@@ -10,8 +10,21 @@ Parameters:
     Default: dev
   BedrockModelId:
     Type: String
-    Default: amazon.nova-lite-v1:0
+    Default: apac.amazon.nova-lite-v1:0
     Description: Bedrock model ID (or inference profile ID) used by the Strands agents. Use a cheap model while developing.
+  LlmProvider:
+    Type: String
+    Default: bedrock
+    AllowedValues: [bedrock, openai]
+    Description: bedrock = Strands on Amazon Bedrock; openai = OpenAI-compatible API stand-in (key in SSM /converge/<stage>/llm-api-key).
+  LlmBaseUrl:
+    Type: String
+    Default: https://api.groq.com/openai/v1
+    Description: Base URL of the OpenAI-compatible API (only used when LlmProvider=openai).
+  LlmModel:
+    Type: String
+    Default: llama-3.3-70b-versatile
+    Description: Model name on the OpenAI-compatible API (only used when LlmProvider=openai).
   MonitorConfirmTimeoutSeconds:
     Type: Number
     Default: 1800
@@ -242,6 +255,10 @@ Resources:
       Environment:
         Variables:
           MODEL_ID: !Ref BedrockModelId
+          LLM_PROVIDER: !Ref LlmProvider
+          LLM_BASE_URL: !Ref LlmBaseUrl
+          LLM_MODEL: !Ref LlmModel
+          LLM_API_KEY_PARAM: !Sub /converge/${StageName}/llm-api-key
           MAX_AGENT_CALLS_PER_GROUP: "200"     # v2 chat: ~8 interview + several chat calls per member (Nova Lite, cents)
           # interview starts planning; read from SSM because PlanningStateMachine already references this function
           PLANNING_SM_ARN_PARAM: !Sub /converge/${StageName}/planning-sm-arn
@@ -255,6 +272,15 @@ Resources:
             - Effect: Allow
               Action: [ssm:GetParameter]
               Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/planning-sm-arn
+            - Effect: Allow                    # LlmProvider=openai: API key stored as an SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/llm-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
             - Effect: Allow
               Action: [states:StartExecution]
               Resource: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlanningStateMachine-*
