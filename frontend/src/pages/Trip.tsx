@@ -12,6 +12,7 @@ import { JourneyList, riskTone } from "../components/trip/JourneyList";
 import { MomentsPanel } from "../components/trip/MomentsPanel";
 import { MyJourney } from "../components/trip/MyJourney";
 import { TripMap } from "../components/trip/TripMap";
+import { travelDayOpensAt, WaitingRoom } from "../components/trip/WaitingRoom";
 import { captureTokenFromUrl, getSession, updateSession } from "../session";
 import { formatIstDateTime, formatIstTime, formatSignedDelay } from "../utils/format";
 
@@ -178,6 +179,26 @@ export function Trip() {
     if (groupId && nextId) {
       updateSession(groupId, { memberId: nextId });
     }
+  }
+
+  // Before travel day the room is a waiting room; the live map opens at 00:00 IST on the first departure day
+  // (the monitor emails everyone then). ?demo=1 always shows the map.
+  const opensAt = travelDayOpensAt(live.journeys);
+  if (!isDemo && opensAt !== null && nowEpoch < opensAt) {
+    return (
+      <>
+        <WaitingRoom
+          groupId={groupId}
+          live={live}
+          nowEpoch={nowEpoch}
+          opensAt={opensAt}
+          currentMemberId={currentMemberId}
+          onUpdated={fetchLive}
+          onNotify={(msg) => setToast(msg)}
+        />
+        <Toast message={toast} onDismiss={() => setToast(null)} />
+      </>
+    );
   }
 
   const latestEta = live.journeys.reduce<number | null>((m, j) => {
