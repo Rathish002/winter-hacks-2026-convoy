@@ -148,6 +148,7 @@ asked to pay towards the extra cost of the people who concede (`overBudgetInr` =
 | `JOURNEY#<memberId>` | Journey | R3 (create/estimate/apply); API sets `status=ARRIVED`, `bookedOptionId` | API `/live` |
 | `SIGNAL#<memberId>#<ts>#<rand4>` | Signal | API (V2) | R3 |
 | `ASSESS#<epoch>` | Assessment | R3 | API `/live`, R4 |
+| `NOTICE#TRAVEL_DAY` | `{ sentAt }` (v2.5, TTL 7 d): the travel-day email went out (written once, conditional put) | R3 monitor (Estimate) | R3 |
 | `PROPOSAL#<epoch>` | Proposal | R3 | API `/live`, `/respond`, R4 |
 | `CONFIRM#<confirmId>` | `{ taskToken, proposalId }` (TTL 2 d) | R3 | API `/confirm`, `/respond` |
 | `ALERT` | Alert state | R3 | API `/live` |

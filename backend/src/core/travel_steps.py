@@ -332,7 +332,64 @@ def estimate(event, _ctx):
             new_status = "TRAVELLING"
         _save_estimator(gid, m, st, j.get("status"), new_status)
         out[m] = _summary(st, {**j, "status": new_status or j.get("status")})
+    travel_day_reminder(gid, now)
     return {**event, "estimates": out}
+
+
+# ------------------------------------------------------------------ travel day
+TRAVEL_DAY_SK = "NOTICE#TRAVEL_DAY"          # CONTRACTS.md §3 v2.5: written once, when the travel-day email went out
+IST_OFFSET_S = 19800
+
+
+def travel_day_opens_at(journeys: list[dict]) -> int | None:
+    """00:00 IST on the day of the group's first departure: the live map opens then (the UI uses the same rule)."""
+    departs = [int(j["depart"]) for j in journeys if j.get("status") not in DONE and j.get("depart")]
+    if not departs:
+        return None
+    first = min(departs)
+    return first - (first + IST_OFFSET_S) % 86400
+
+
+def travel_day_reminder(gid: str, now: int) -> bool:
+    """On the travel day, email everyone ONCE: who travels when, and a link to open the live trip in the app.
+    The NOTICE item is written with a condition first, so overlapping runs never send twice. Never raises."""
+    try:
+        journeys = store.query(gid, "JOURNEY#")
+        opens = travel_day_opens_at(journeys)
+        if opens is None or now < opens:
+            return False
+        try:
+            store.put(gid, TRAVEL_DAY_SK, {"sentAt": now}, condition="attribute_not_exists(PK)",
+                      ttl_days=models.TTL_DAYS["ASSESS"])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False                                       # already sent
+            raise
+        meta = store.get(gid, models.SK.META) or {}
+        names = {m["memberId"]: m.get("name") or m["memberId"] for m in store.query(gid, "MEMBER#")}
+        lines = [f"- {names.get(j['memberId'], j['memberId'])}: {j.get('mode', 'journey')} from {j.get('origin')}, "
+                 f"leaves {_ist(int(j['depart']))}" for j in sorted(journeys, key=lambda j: j.get("depart", 0))
+                 if j.get("status") not in DONE]
+        link = f"{meta.get('frontendUrl', '').rstrip('/')}/g/{gid}/trip" if meta.get("frontendUrl") else ""
+        text = ("Today's the day! Your Goa trip starts now.\n\n" + "\n".join(lines) +
+                "\n\nOpen the app to see everyone on the live map, check in as you travel and share moments. "
+                "Turn on location sharing so we can warn you early if fog slows a train down."
+                + (f"\n\n{link}" if link else "") + "\n\nSafe travels! - Converge")
+        try:
+            _publish(f"Travel day: {meta.get('name') or 'your Goa trip'} starts today", text, gid,
+                     models.AUDIENCE_GROUP)
+        except Exception:                                          # noqa: BLE001 - not sent: let the next run retry
+            store.table().delete_item(Key={"PK": store.pk(gid), "SK": TRAVEL_DAY_SK})
+            raise
+        return True
+    except Exception as exc:                                       # noqa: BLE001 - a reminder must not stop the monitor
+        print(json.dumps({"msg": "travel day reminder failed", "groupId": gid, "error": repr(exc)[:200]}))
+        return False
+
+
+def _ist(epoch: int) -> str:
+    from datetime import datetime, timedelta, timezone
+    return datetime.fromtimestamp(epoch, timezone(timedelta(hours=5, minutes=30))).strftime("%a %d %b, %H:%M IST")
 
 
 def _save_estimator(gid: str, member: str, st: dict, old_status: str | None, new_status: str | None) -> None:
