@@ -628,3 +628,41 @@ def test_subscribe_merge_failure_does_not_raise(monkeypatch):
     sns_mock.get_subscription_attributes.side_effect = _sns_error("NotFound", "gone")
     with patch.object(groups, "sns", sns_mock):
         groups.subscribe_email("priya@example.com", "g1", audience="priya")
+
+
+def test_live_last_fix_is_newest_gps_with_coordinates(ddb_table):
+    gid, token, _ = _create_group()
+    _add_member(gid, token, "Rohan", origin="DEL")
+    app.put_item(gid, models.SK.journey("rohan"), {
+        "memberId": "rohan", "optionId": "DEL-train-21-4", "origin": "DEL", "mode": "train",
+        "depart": 1797868080, "scheduledArrive": 1797968160, "arrivalPoint": "Madgaon station",
+        "status": "TRAVELLING",
+    })
+    hdr = {"X-Invite-Token": token}
+    pp = {"groupId": gid, "memberId": "rohan"}
+    now = store.now()
+
+    def post(body):
+        r = app.handler(_ev("POST", "/groups/{groupId}/journeys/{memberId}/signals", path_params=pp, headers=hdr, body=body), None)
+        assert r["statusCode"] == 202
+
+    def live_rohan():
+        r = app.handler(_ev("GET", "/groups/{groupId}/live", path_params={"groupId": gid}, headers=hdr), None)
+        return json.loads(r["body"])["journeys"][0]
+
+    post({"type": "gps", "ts": now - 600})                       # heartbeat only, no coordinates
+    assert live_rohan()["lastFix"] is None
+
+    post({"type": "gps", "ts": now - 300, "lat": 25.18, "lon": 75.83})   # Kota
+    post({"type": "checkin", "status": "moving", "ts": now - 60})        # newer, but not a fix
+    j = live_rohan()
+    assert j["lastSignal"]["type"] == "checkin"
+    assert j["lastFix"] == {"lat": 25.18, "lon": 75.83, "ts": now - 300}
+
+
+def test_last_fix_ignores_stale_pings():
+    from travel import _last_fix
+    now = 1_800_000_000
+    old = {"type": "gps", "ts": now - 7 * 3600, "lat": 1.0, "lon": 2.0}
+    assert _last_fix([old], now) is None
+    assert _last_fix([{"type": "gps", "ts": now - 60}, old], now) is None

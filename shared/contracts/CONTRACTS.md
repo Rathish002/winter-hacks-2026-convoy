@@ -51,6 +51,8 @@ Group status transitions (only these):
   "risk": { "mu": 5.02, "sigma": 0.9, "pCancel": 0.046, "fogExposure": 0.9 } }
 ```
 `risk` = delay model: with probability `pCancel` the journey is cancelled, else delay minutes ~ LogNormal(`mu`, `sigma`).
+v2.4: optional `source`: `"api"` (real schedule and fare from the flights API), `"timetable"` (real train timetable from
+datameet, fare estimated) or `"mock"` (synthetic dataset). Absent = treat as `"mock"`. The UI labels non-API options.
 
 ### Member
 ```json
@@ -146,6 +148,7 @@ asked to pay towards the extra cost of the people who concede (`overBudgetInr` =
 | `JOURNEY#<memberId>` | Journey | R3 (create/estimate/apply); API sets `status=ARRIVED`, `bookedOptionId` | API `/live` |
 | `SIGNAL#<memberId>#<ts>#<rand4>` | Signal | API (V2) | R3 |
 | `ASSESS#<epoch>` | Assessment | R3 | API `/live`, R4 |
+| `NOTICE#TRAVEL_DAY` | `{ sentAt }` (v2.5, TTL 7 d): the travel-day email went out (written once, conditional put) | R3 monitor (Estimate) | R3 |
 | `PROPOSAL#<epoch>` | Proposal | R3 | API `/live`, `/respond`, R4 |
 | `CONFIRM#<confirmId>` | `{ taskToken, proposalId }` (TTL 2 d) | R3 | API `/confirm`, `/respond` |
 | `ALERT` | Alert state | R3 | API `/live` |
@@ -268,6 +271,8 @@ For `planB`/`reroute`, `option` stays null in v1.1 (use `alternatives`). Old `pl
 `fogAhead: [{ "hub": "BRC", "at": epoch, "fog": 0.85, "source": FogSource }]`.
 `LiveJourney` adds `forecast: { delayMin, sdMin } | null`, `nextHub: string | null`, `fogAhead` (same shape).
 `etaEpoch` and `pMiss` are now based on the **forecast** (delay so far + predicted delay ahead).
+v2.3: `LiveJourney.lastFix: { lat, lon, ts } | null` = the member's newest `gps` signal with coordinates from the last 6 h
+(null if none). The map draws the traveller there; without it the marker falls back to the timetable estimate.
 
 ### 7.5 Notifications
 Every SNS publish sets attributes `groupId` and `audience` (`"group"` or a memberId).

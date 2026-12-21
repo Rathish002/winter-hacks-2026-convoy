@@ -1,0 +1,57 @@
+{
+ "description": "DEMO 20 Dec 2026 night recording (SCRIPTED fog, not real weather): fixture fog_scenario.json with a night window so Rohan's Delhi train 12284 (dep 21:35) heads into fog near Kota. Upload to S3 data/fog_scenario.json on a FogMode=demo stack; re-upload the fixture afterwards.",
+ "member": "rohan",
+ "steps": [
+  {
+   "label": "Train leaves Delhi 40 min late",
+   "signal": {
+    "type": "gps",
+    "delaySec": 2400
+   },
+   "expectLevel": "WATCH"
+  },
+  {
+   "label": "Fog: pings stop, Rohan taps 'crawling'",
+   "signal": {
+    "type": "checkin",
+    "status": "crawling"
+   },
+   "expectLevel": "WATCH"
+  },
+  {
+   "label": "Train reports 3 h 10 min late near Kota",
+   "signal": {
+    "type": "gps",
+    "delaySec": 11400
+   },
+   "expectLevel": "HEADS_UP"
+  },
+  {
+   "label": "Official status: running 4 h 50 min late",
+   "signal": {
+    "type": "official",
+    "delaySec": 17400
+   },
+   "expectLevel": "ACT"
+  }
+ ],
+ "fogOverride": {
+  "KOTA": [
+   {
+    "fromLocal": "21:00",
+    "toLocal": "09:30",
+    "fog": 0.6
+   }
+  ],
+  "BRC": [],
+  "PNVL": [
+   {
+    "fromLocal": "05:00",
+    "toLocal": "07:00",
+    "fog": 0.3
+   }
+  ],
+  "RN": [],
+  "GOA": []
+ }
+}

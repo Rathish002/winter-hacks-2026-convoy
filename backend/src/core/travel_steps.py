@@ -23,6 +23,7 @@ import concessions
 import engine
 import fog as fog_mod
 import auto_moments
+import providers
 from converge_common import models, store
 
 LOCK_EXPIRY_S = 600          # a crashed run frees the group after 10 min
@@ -88,8 +89,7 @@ def prepare_travel(event, _ctx):
 
     lo, hi = group["arriveFromEpoch"], group["arriveToEpoch"]
     origins = {leg["origin"] for leg in plan["legs"].values()}
-    options = [o for o in store.load_options()
-               if o["origin"] in origins and lo <= o["arrive"] <= hi and o.get("seatsLeft", 1) > 0]
+    options = providers.options(origins, lo, hi)
     backups = engine.compute_backups(plan, members, options)
 
     # journeys first, LOCKED_PLAN last: if we crash in between, a retry still sees "not prepared" and redoes it
@@ -304,7 +304,8 @@ def estimate(event, _ctx):
             continue
         hubs = fog_mod.journey_hubs(j, hubs_doc, fog_mode()) if j.get("mode") != "taxi" else []
         risk = prior_risk(j, _journey_risk(j, locked), hubs)
-        line = route_polyline(j, hubs, hubs_doc.get("destination")) if gate and j.get("mode") != "flight" else []
+        # GPS fix -> delay in both fog modes (demo mode projects onto the hubs.json route, live onto routes.json stops)
+        line = route_polyline(j, hubs, hubs_doc.get("destination")) if j.get("mode") != "flight" else []
         to_delay = (lambda la, lo, t, _j=j, _l=line: gps_delay(_l, {**_j, "scheduledArrive": _j["scheduledArrive"]},
                                                               la, lo, t)) if line else None
         st = j.get("estimator")
@@ -331,7 +332,64 @@ def estimate(event, _ctx):
             new_status = "TRAVELLING"
         _save_estimator(gid, m, st, j.get("status"), new_status)
         out[m] = _summary(st, {**j, "status": new_status or j.get("status")})
+    travel_day_reminder(gid, now)
     return {**event, "estimates": out}
+
+
+# ------------------------------------------------------------------ travel day
+TRAVEL_DAY_SK = "NOTICE#TRAVEL_DAY"          # CONTRACTS.md §3 v2.5: written once, when the travel-day email went out
+IST_OFFSET_S = 19800
+
+
+def travel_day_opens_at(journeys: list[dict]) -> int | None:
+    """00:00 IST on the day of the group's first departure: the live map opens then (the UI uses the same rule)."""
+    departs = [int(j["depart"]) for j in journeys if j.get("status") not in DONE and j.get("depart")]
+    if not departs:
+        return None
+    first = min(departs)
+    return first - (first + IST_OFFSET_S) % 86400
+
+
+def travel_day_reminder(gid: str, now: int) -> bool:
+    """On the travel day, email everyone ONCE: who travels when, and a link to open the live trip in the app.
+    The NOTICE item is written with a condition first, so overlapping runs never send twice. Never raises."""
+    try:
+        journeys = store.query(gid, "JOURNEY#")
+        opens = travel_day_opens_at(journeys)
+        if opens is None or now < opens:
+            return False
+        try:
+            store.put(gid, TRAVEL_DAY_SK, {"sentAt": now}, condition="attribute_not_exists(PK)",
+                      ttl_days=models.TTL_DAYS["ASSESS"])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False                                       # already sent
+            raise
+        meta = store.get(gid, models.SK.META) or {}
+        names = {m["memberId"]: m.get("name") or m["memberId"] for m in store.query(gid, "MEMBER#")}
+        lines = [f"- {names.get(j['memberId'], j['memberId'])}: {j.get('mode', 'journey')} from {j.get('origin')}, "
+                 f"leaves {_ist(int(j['depart']))}" for j in sorted(journeys, key=lambda j: j.get("depart", 0))
+                 if j.get("status") not in DONE]
+        link = f"{meta.get('frontendUrl', '').rstrip('/')}/g/{gid}/trip" if meta.get("frontendUrl") else ""
+        text = ("Today's the day! Your Goa trip starts now.\n\n" + "\n".join(lines) +
+                "\n\nOpen the app to see everyone on the live map, check in as you travel and share moments. "
+                "Turn on location sharing so we can warn you early if fog slows a train down."
+                + (f"\n\n{link}" if link else "") + "\n\nSafe travels! - Converge")
+        try:
+            _publish(f"Travel day: {meta.get('name') or 'your Goa trip'} starts today", text, gid,
+                     models.AUDIENCE_GROUP)
+        except Exception:                                          # noqa: BLE001 - not sent: let the next run retry
+            store.table().delete_item(Key={"PK": store.pk(gid), "SK": TRAVEL_DAY_SK})
+            raise
+        return True
+    except Exception as exc:                                       # noqa: BLE001 - a reminder must not stop the monitor
+        print(json.dumps({"msg": "travel day reminder failed", "groupId": gid, "error": repr(exc)[:200]}))
+        return False
+
+
+def _ist(epoch: int) -> str:
+    from datetime import datetime, timedelta, timezone
+    return datetime.fromtimestamp(epoch, timezone(timedelta(hours=5, minutes=30))).strftime("%a %d %b, %H:%M IST")
 
 
 def _save_estimator(gid: str, member: str, st: dict, old_status: str | None, new_status: str | None) -> None:
@@ -594,7 +652,10 @@ def propose(event) -> dict:
         forecast = {k: per[k] for k in ("etaEpoch", "forecastDelayMin", "forecastSdMin", "fogAhead") if k in per}
         forecast.setdefault("fogAhead", [])
         forecast.setdefault("forecastSdMin", est.get("sdMin", 30))
-        options = [o for o in store.load_options() if o["depart"] > now]
+        # real flights from the member's city and the airports along the route first (dataset fallback)
+        starts = {journey["origin"]} | {h["airport"] for h in hubs if h.get("airport")}
+        options = providers.options(starts, now + 1, now + 2 * 86400, by="depart") + \
+            [providers.label(o) for o in store.load_options() if o["depart"] > now and o["origin"] not in starts]
         alts = engine.reroute_options(j, forecast, hubs, options, member, target, now,
                                       hubs_doc.get("taxi") or {}, hubs_doc.get("fogDelayTable") or [])
         alternatives = pick_alternatives(alts)
@@ -719,7 +780,22 @@ def apply(event) -> dict:
         if j.get("status") == "REPLANNED" and j.get("scheduledArrive") == int(alt["arriveEpoch"]):
             return {"applied": True, "kind": kind, "alreadyApplied": True}
         store.put(gid, models.SK.journey(m), _reroute_journey(j, alt, now))
+    if kind != "stay":
+        refresh_after_apply(gid)
     return {"applied": True, "kind": kind}
+
+
+def refresh_after_apply(gid: str) -> None:
+    """Re-run Estimate -> AssessRisk and store the new alert level right after a change is applied, so /live (cards,
+    map, banner) shows the NEW journey at once, not the old train's forecast until the next 15-min run.
+    Nothing is sent from here; the next scheduled run decides alerts as usual. Best effort: never fails the apply."""
+    try:
+        ev = assess_risk(estimate({"groupId": gid}, None), None)
+        prev = store.get(gid, models.SK.ALERT) or {"level": "WATCH", "sentAt": 0}
+        level = engine.alert_level(ev["pMissWorst"], ev.get("minutesUntilFallbackCloses"), prev["level"])
+        store.put(gid, models.SK.ALERT, {"level": level, "sentAt": prev.get("sentAt", 0)})
+    except Exception as exc:                                       # noqa: BLE001
+        print(json.dumps({"msg": "refresh after apply failed", "groupId": gid, "error": repr(exc)[:200]}))
 
 
 def replan(event, _ctx):

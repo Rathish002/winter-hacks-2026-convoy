@@ -1,0 +1,10 @@
+{
+  "description": "DEMO (MOCK fog): thick fog in the Kota belt and fog near Panvel, all day; Vadodara clear. Used by tools/demo/fog_alert_demo.py (calibrated with --slack-h 2.4 --kota-late 75). Upload to s3://<DataBucket>/data/fog_scenario.json; the stack must run FogMode=demo.",
+  "fogOverride": {
+    "KOTA": [{"fromLocal": "00:00", "toLocal": "23:59", "fog": 0.9}],
+    "BRC": [],
+    "PNVL": [{"fromLocal": "00:00", "toLocal": "23:59", "fog": 0.6}],
+    "RN": [],
+    "GOA": []
+  }
+}

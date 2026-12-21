@@ -21,6 +21,7 @@ import {
 } from "@contracts/types";
 import citiesData from "@contracts/cities.json";
 import { formatInr, formatIstDate, formatIstDateTime } from "../../utils/format";
+import { useSpeechInput } from "../../utils/useSpeechInput";
 
 const CITIES: Record<string, { name: string }> = citiesData;
 
@@ -82,6 +83,7 @@ export function ChatThread({
   onFinalize,
 }: ChatThreadProps) {
   const [draft, setDraft] = useState("");
+  const voice = useSpeechInput((text) => setDraft(text.slice(0, CHAT_TEXT_MAX)));
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
   const colorScheme = useComputedColorScheme("light", { getInitialValueInEffect: true });
@@ -144,6 +146,7 @@ export function ChatThread({
     if (!text) {
       return;
     }
+    voice.stop();                     // late speech results must not refill the emptied box
     setDraft("");
     await submitText(text);
   }
@@ -378,10 +381,33 @@ export function ChatThread({
             style={{ flex: 1 }}
             styles={{ input: { fontSize: "16px", minHeight: "42px" } }}
           />
+          {voice.supported ? (
+            <Button
+              type="button"
+              mih={42}
+              variant={voice.listening ? "filled" : "light"}
+              color={voice.listening ? "red" : undefined}
+              disabled={disabled || sending}
+              onClick={() => (voice.listening ? voice.stop() : voice.start(draft))}
+              aria-label={voice.listening ? "Stop voice input" : "Speak your message"}
+              title={voice.listening ? "Listening… tap to stop" : "Speak your message"}
+            >
+              {voice.listening ? "■" : "🎤"}
+            </Button>
+          ) : null}
           <Button type="submit" mih={42} loading={sending} disabled={disabled || !draft.trim()}>
             Send
           </Button>
         </Group>
+        {voice.listening ? (
+          <Text size="xs" c="red" mt={4}>
+            Listening… speak, then check the text and press Send.
+          </Text>
+        ) : voice.error ? (
+          <Text size="xs" c="dimmed" mt={4}>
+            {voice.error}
+          </Text>
+        ) : null}
       </form>
     </Stack>
   );

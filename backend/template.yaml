@@ -10,8 +10,21 @@ Parameters:
     Default: dev
   BedrockModelId:
     Type: String
-    Default: amazon.nova-lite-v1:0
+    Default: apac.amazon.nova-lite-v1:0
     Description: Bedrock model ID (or inference profile ID) used by the Strands agents. Use a cheap model while developing.
+  LlmProvider:
+    Type: String
+    Default: bedrock
+    AllowedValues: [bedrock, openai]
+    Description: bedrock = Strands on Amazon Bedrock; openai = OpenAI-compatible API stand-in (key in SSM /converge/<stage>/llm-api-key).
+  LlmBaseUrl:
+    Type: String
+    Default: https://api.groq.com/openai/v1
+    Description: Base URL of the OpenAI-compatible API (only used when LlmProvider=openai).
+  LlmModel:
+    Type: String
+    Default: llama-3.3-70b-versatile
+    Description: Model name on the OpenAI-compatible API (only used when LlmProvider=openai).
   MonitorConfirmTimeoutSeconds:
     Type: Number
     Default: 1800
@@ -38,6 +51,7 @@ Globals:
         ALERTS_TOPIC_ARN: !Ref AlertsTopic
         STAGE: !Ref StageName
         POWERTOOLS_SERVICE_NAME: converge
+        FLIGHTS_API_KEY_PARAM: !Sub /converge/${StageName}/flights-api-key   # real flights (core/providers.py)
 
 Resources:
   # ---------------------------------------------------------------- Data
@@ -242,6 +256,10 @@ Resources:
       Environment:
         Variables:
           MODEL_ID: !Ref BedrockModelId
+          LLM_PROVIDER: !Ref LlmProvider
+          LLM_BASE_URL: !Ref LlmBaseUrl
+          LLM_MODEL: !Ref LlmModel
+          LLM_API_KEY_PARAM: !Sub /converge/${StageName}/llm-api-key
           MAX_AGENT_CALLS_PER_GROUP: "200"     # v2 chat: ~8 interview + several chat calls per member (Nova Lite, cents)
           # interview starts planning; read from SSM because PlanningStateMachine already references this function
           PLANNING_SM_ARN_PARAM: !Sub /converge/${StageName}/planning-sm-arn
@@ -255,6 +273,15 @@ Resources:
             - Effect: Allow
               Action: [ssm:GetParameter]
               Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/planning-sm-arn
+            - Effect: Allow                    # LlmProvider=openai: API key stored as an SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/llm-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
             - Effect: Allow
               Action: [states:StartExecution]
               Resource: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlanningStateMachine-*
@@ -272,9 +299,20 @@ Resources:
     Properties:
       CodeUri: src/core/
       Handler: handlers.load_options
+      Timeout: 120                             # up to 12 flights API calls on a cold cache
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }   # writes RUN#<runId>#OPTIONS
-        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - S3CrudPolicy: { BucketName: !Ref DataBucket }      # data/*.json + cache/flights/ (real flights API answers)
+        - Statement:
+            - Effect: Allow                    # real flights API key, SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/flights-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
 
   WeatherRiskFunction:
     Type: AWS::Serverless::Function
@@ -328,6 +366,7 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }   # travel-day email (once)
 
   RiskFunction:
     Type: AWS::Serverless::Function
@@ -368,19 +407,39 @@ Resources:
           FOG_MODE: !Ref FogMode
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
-        - S3ReadPolicy: { BucketName: !Ref DataBucket }
         - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }
+        - S3CrudPolicy: { BucketName: !Ref DataBucket }      # data/*.json + cache/flights/ (real flights API answers)
+        - Statement:
+            - Effect: Allow                    # real flights API key, SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/flights-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
 
   PrepareTravelFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/core/
       Handler: handlers.prepare_travel
-      Timeout: 60
+      Timeout: 120
       MemorySize: 1024
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
-        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - S3CrudPolicy: { BucketName: !Ref DataBucket }      # data/*.json + cache/flights/ (real flights API answers)
+        - Statement:
+            - Effect: Allow                    # real flights API key, SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/flights-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
   # <<< CORE & AGENT FUNCTIONS
 
   # ---------------------------------------------------------------- Orchestration

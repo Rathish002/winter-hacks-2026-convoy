@@ -147,7 +147,10 @@ INPUT: <facts> has what just happened (who agreed to which change, or which plan
 arrival spread in hours, total cost in INR, chance everyone is on time.
 
 RULES:
-- At most 50 words, friendly, no blame, end by asking if the plan works for everyone.
+- At most 50 words. Sound like a warm, upbeat friend texting the group, in plain everyday language (no bullet points,
+  no labels like "Plan:", no jargon such as "arrival spread" or "concession").
+- No blame. Never mention private messages, who was asked to change something, or that anyone compromised.
+- The full plan is posted right after your message, so don't list journeys and don't ask a question.
 - Use ONLY numbers and names that appear in <facts>. Never invent anything.
 
 OUTPUT: The message text only."""

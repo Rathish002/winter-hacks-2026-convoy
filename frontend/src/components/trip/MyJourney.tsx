@@ -22,6 +22,10 @@ const DELAYS: Array<{ sec: number; label: string }> = [
   { sec: 2 * 3600, label: "2 h" },
 ];
 
+const GPS_TICK_MS = 15 * 1000;
+const GPS_HEARTBEAT_MS = 5 * 60 * 1000;
+const GPS_MIN_MOVE_KM = 0.3;
+
 interface MyJourneyProps {
   groupId: string;
   journeys: LiveJourney[];
@@ -57,36 +61,62 @@ export function MyJourney({
   }, [journeys, selectedMemberId, sessionMemberId]);
 
   const journey = journeys.find((j) => j.memberId === selectedMemberId) ?? null;
+  const journeyMemberId = journey?.memberId ?? null;
+  // Keep the latest refresh callback without restarting the GPS timer (each refresh makes new journey objects).
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
 
   useEffect(() => {
-    if (!sharingLocation || !journey) {
+    if (!sharingLocation || !journeyMemberId) {
       return undefined;
     }
 
-    const sendGps = () => {
-      if (document.hidden || !("geolocation" in navigator)) {
+    // watchPosition reports every position change (a moving phone, or a new location in Chrome DevTools > Sensors).
+    // A 15 s tick sends a ping when the position moved > 300 m, or every 5 min as a heartbeat while standing still.
+    type Fix = { lat: number; lon: number; at: number };
+    let latest: Fix | null = null;
+    let sent: Fix | null = null;
+    let sending = false;
+    const movedKm = (a: Fix, b: Fix) =>
+      Math.hypot(b.lat - a.lat, (b.lon - a.lon) * Math.cos((a.lat * Math.PI) / 180)) * 111;
+
+    const maybeSend = async () => {
+      if (!latest || sending || document.hidden) {
         return;
       }
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          try {
-            await sendSignal(groupId, journey.memberId, {
-              type: "gps",
-              lat: pos.coords.latitude,
-              lon: pos.coords.longitude,
-            });
-            await onUpdated();
-          } catch {
-            // Silently ignore periodic GPS background failures; user stays informed on foreground checks.
-          }
-        },
-        () => {
-          setError("Location permission denied or unavailable.");
-          setSharingLocation(false);
-        },
-        { enableHighAccuracy: false, timeout: 10000 }
-      );
+      const due = !sent || Date.now() - sent.at >= GPS_HEARTBEAT_MS;
+      const moved = !sent || movedKm(sent, latest) > GPS_MIN_MOVE_KM;
+      if (!due && !moved) {
+        return;
+      }
+      sending = true;
+      const fix = { ...latest, at: Date.now() };
+      try {
+        await sendSignal(groupId, journeyMemberId, { type: "gps", lat: fix.lat, lon: fix.lon });
+        sent = fix;
+        await onUpdatedRef.current();
+      } catch {
+        // Ignore background GPS failures; the next tick retries.
+      } finally {
+        sending = false;
+      }
     };
+
+    if (!("geolocation" in navigator)) {
+      return undefined;
+    }
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        latest = { lat: pos.coords.latitude, lon: pos.coords.longitude, at: Date.now() };
+        void maybeSend();
+      },
+      () => {
+        setError("Location permission denied or unavailable.");
+        setSharingLocation(false);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 }
+    );
+    geoTimer.current = window.setInterval(() => void maybeSend(), GPS_TICK_MS);
 
     const handleVisibility = () => {
       if (document.hidden) {
@@ -94,17 +124,16 @@ export function MyJourney({
       }
     };
 
-    sendGps();
-    geoTimer.current = window.setInterval(sendGps, 5 * 60 * 1000);
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
+      navigator.geolocation.clearWatch(watchId);
       if (geoTimer.current !== null) {
         window.clearInterval(geoTimer.current);
       }
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [sharingLocation, groupId, journey, onUpdated]);
+  }, [sharingLocation, groupId, journeyMemberId]);
 
   if (!journey) {
     return null;
