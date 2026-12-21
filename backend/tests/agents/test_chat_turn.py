@@ -92,7 +92,7 @@ def test_plans_ready_posts_one_group_plan_and_sets_proposal(room):
     assert out["proposal"] == {"planSetId": READY["planSetId"], "choice": "safest"}
     assert meta()["currentProposal"] == out["proposal"]
     [g] = msgs("group")
-    assert g["kind"] == "text" and "I suggest the safest plan" in g["text"] and "Does this work for everyone?" in g["text"]
+    assert g["kind"] == "text" and "I'd go with the safest plan" in g["text"] and "Does this work for everyone?" in g["text"]
     assert g["text"].startswith(READY["explanation"][:30])
     assert all(n in g["text"] for n in ("Arjun", "Rohan", "Sana"))
     private = [m for m in msgs() if m["channel"] != "group"]                # only overnight heads-ups, to overnight legs
@@ -131,8 +131,8 @@ def test_infeasible_proposes_best_deal_and_asks_only_the_changer_privately(room)
     assert "leaving" in s["text"] and "₹1,060" in s["text"]                     # her exact journey and price
     assert msgs("private:rohan") == [] and msgs("private:arjun") == []         # no chipIn in this fixture
     [g] = msgs("group")
-    assert "Sana" not in g["text"].split("The plan:")[0] and "privately" in g["text"]   # no blame in the group
-    assert "The plan:" in g["text"] and "Does this work for everyone?" in g["text"]
+    assert g["text"] == ct.DEAL_NONE_YET                     # the group isn't told who was asked privately, or the plan yet
+    assert "Sana" not in g["text"] and "privately" not in g["text"]
 
 
 def _deals():
@@ -163,7 +163,7 @@ def test_chip_in_requests_state_exact_amount_even_over_budget(room):
     assert "₹1,500" in a["text"] and "₹120 over your ₹7,000 budget" in a["text"]
     assert "₹7,120" in a["text"]                                                # ticket 5,620 + 1,500
     assert "₹1,030 over your ₹3,000 budget" in msgs("private:rohan")[0]["text"]
-    assert "sharing the extra cost" in msgs("group")[-1]["text"]
+    assert msgs("group")[-1]["text"] == ct.DEAL_NONE_YET    # chip-in asks stay private too
 
 
 def test_chip_in_yes_counts_as_ok_and_no_is_harmless(room):
@@ -173,7 +173,7 @@ def test_chip_in_yes_counts_as_ok_and_no_is_harmless(room):
     assert say("arjun", "Yes, I'll chip in ₹1,500", channel="private")["action"] == "chip_in"   # the exact chip text
     assert store.get(GID, models.SK.member("arjun"))["budget"] == 7000                        # not read as a new budget
     assert store.get(GID, models.sk_stance("arjun"))["stance"] == "OK"
-    assert "will chip in ₹1,500" in msgs("group")[-1]["text"]
+    assert msgs("group")[-1]["text"] == ct.DEAL_NONE_YET    # a chip-in yes isn't announced
     assert say("rohan", "No, I'd rather not", channel="private")["action"] == "chip_in_declined"
     assert meta()["currentProposal"]["choice"] == "offer:0"                     # the deal stands
     assert say("sana", "Yes, that works", channel="private")["action"] == "deal_accepted"
@@ -191,7 +191,7 @@ def test_declining_a_change_moves_to_the_next_deal_without_it(room):
     assert avoid == [{"mode": ps["offers"][0]["plan"]["legs"]["sana"]["mode"],
                       "date": ct.engine_day(ps["offers"][0]["plan"]["legs"]["sana"]["depart"])}]   # that mode, that day only
     assert "leave a day earlier" in msgs("private:sana")[-1]["text"]
-    assert msgs("group")[-1]["text"].startswith("That change doesn't work, so here's another way.")
+    assert msgs("group")[-1]["text"] == ct.DEAL_STILL_LOOKING
     out = say("sana", "No", channel="private")
     assert out["action"] == "replan_after_no" and meta()["currentProposal"] is None and started == [GID]   # no dead end
     assert len(store.get(GID, models.SK.member("sana"))["hard"]["avoid"]) == 2
@@ -279,9 +279,10 @@ def test_accepting_the_deal_records_ok_and_reaches_finalizing(room):
     out = say("sana", "Yes, that works", channel="private")
     assert out["action"] == "deal_accepted"
     assert meta()["currentProposal"] == {"planSetId": INFEASIBLE["planSetId"], "choice": "offer:0"}
-    assert "Sana is okay with the change" in msgs("group")[-1]["text"]
+    g = msgs("group")[-1]["text"]                               # everyone asked said yes -> the plan, no names of who changed
+    assert g.startswith("Good news") and "Does this work for everyone?" in g and "okay with the change" not in g
     assert store.get(GID, models.sk_stance("sana"))["stance"] == "OK"
-    assert msgs("private:sana")[-1]["text"] == "Thanks! I've told the group."
+    assert msgs("private:sana")[-1]["text"].startswith("Thanks, that really helps!")
     say("arjun", "great")
     say("rohan", "ok")
     assert meta()["chatPhase"] == "FINALIZING" and started == []
@@ -420,7 +421,7 @@ def test_day_ladder_proposes_best_day_and_moves_to_next_on_no(room):
     g = msgs("group")[-1]["text"]
     assert "Best days to arrive" in g
     assert "1) Fri 25 Dec (76% on time)" in g
-    assert "I suggest arriving Fri 25 Dec" in g
+    assert "How about arriving Fri 25 Dec?" in g
     say("arjun", "ok")
     out = say("rohan", "No")
     assert out["action"] == "next_day" and meta()["currentProposal"]["choice"] == "day:1"

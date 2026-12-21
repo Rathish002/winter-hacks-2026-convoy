@@ -304,7 +304,8 @@ def estimate(event, _ctx):
             continue
         hubs = fog_mod.journey_hubs(j, hubs_doc, fog_mode()) if j.get("mode") != "taxi" else []
         risk = prior_risk(j, _journey_risk(j, locked), hubs)
-        line = route_polyline(j, hubs, hubs_doc.get("destination")) if gate and j.get("mode") != "flight" else []
+        # GPS fix -> delay in both fog modes (demo mode projects onto the hubs.json route, live onto routes.json stops)
+        line = route_polyline(j, hubs, hubs_doc.get("destination")) if j.get("mode") != "flight" else []
         to_delay = (lambda la, lo, t, _j=j, _l=line: gps_delay(_l, {**_j, "scheduledArrive": _j["scheduledArrive"]},
                                                               la, lo, t)) if line else None
         st = j.get("estimator")

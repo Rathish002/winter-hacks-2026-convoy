@@ -12,7 +12,7 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 resolve_s3 = true
 region = "ap-south-1"
-parameter_overrides = "StageName=dev BedrockModelId=amazon.nova-lite-v1:0"
+parameter_overrides = "StageName=dev BedrockModelId=apac.amazon.nova-lite-v1:0"
 
 [rathish.global.parameters]
 stack_name = "converge-rathish"
@@ -27,7 +27,7 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = false
 resolve_s3 = true
 region = "ap-south-1"
-parameter_overrides = "StageName=rathish BedrockModelId=amazon.nova-lite-v1:0 FogMode=live"
+parameter_overrides = "StageName=rathish BedrockModelId=apac.amazon.nova-lite-v1:0 FogMode=live"
 
 [vimal.global.parameters]
 stack_name = "converge-vimal"
@@ -42,7 +42,7 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = false
 resolve_s3 = true
 region = "ap-south-1"
-parameter_overrides = "StageName=vimal BedrockModelId=amazon.nova-lite-v1:0 FogMode=live"
+parameter_overrides = "StageName=vimal BedrockModelId=apac.amazon.nova-lite-v1:0 FogMode=live"
 
 [demo.global.parameters]
 stack_name = "converge-demo"
@@ -57,4 +57,4 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 resolve_s3 = true
 region = "ap-south-1"
-parameter_overrides = "StageName=demo BedrockModelId=amazon.nova-lite-v1:0 FogMode=demo"
+parameter_overrides = "StageName=demo BedrockModelId=apac.amazon.nova-lite-v1:0 FogMode=demo"

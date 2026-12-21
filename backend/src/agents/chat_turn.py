@@ -95,10 +95,13 @@ def _hhmm(epoch: int) -> str:
 
 
 def plan_text(facts: dict) -> str:
-    legs = "; ".join(f"{l['name']}: {'overnight ' if l.get('overnight') else ''}{l['mode']} from {l['from']}, "
-                     f"arrives {l['arrives']} ({interview.fmt_inr(l['priceInr'])})" for l in facts["legs"])
-    return (f"everyone lands within {facts['arrivalSpreadHours']} h of each other, "
-            f"{interview.fmt_inr(facts['totalCostInr'])} in total, {facts['everyoneOnTimePct']}% chance all are on time. {legs}.")
+    legs = " ".join(f"{l['name']} takes the {'overnight ' if l.get('overnight') else ''}{l['mode']} from {l['from']} "
+                    f"and gets in {l['arrives']} ({interview.fmt_inr(l['priceInr'])})." for l in facts["legs"])
+    spread = float(facts["arrivalSpreadHours"])
+    together = ("you'd all arrive at the same time" if spread == 0 else
+                f"you'd all arrive within {facts['arrivalSpreadHours']} h of each other")
+    return (f"{legs} That way {together}, it costs {interview.fmt_inr(facts['totalCostInr'])} altogether, and there's a "
+            f"{facts['everyoneOnTimePct']}% chance everyone makes it on time.")
 
 
 def word(gid: str, mode: str, system: str, facts: dict, fallback: str, max_words: int) -> str:
@@ -222,7 +225,7 @@ def plans_ready(event) -> dict:
         plan = plan_for(planset, choice)
         facts = {"proposedPlan": choice, **plan_facts(plan, names)}
         intro = (planset.get("explanation") or "").strip()
-        text = (f"{intro}\n\n" if intro else "") + f"I suggest the {choice} plan: {plan_text(facts)} Does this work for everyone?"
+        text = (f"{intro}\n\n" if intro else "") + f"I'd go with the {choice} plan. {plan_text(facts)}\n\nDoes this work for everyone?"
         interview.post(gid, "group", "text", text[:models.CHAT_TEXT_MAX])
         overnight_heads_up(gid, plan)
         return {"ok": True, "proposal": proposal}
@@ -312,13 +315,32 @@ def propose_deal(gid: str, planset: dict, ps_id: str, i: int, names: dict, lead:
                        word(gid, "suggest", prompts.SUGGEST, f, chip_template(f), SUGGEST_MAX_WORDS),
                        {"offerIndex": i, "concession": None, "choice": proposal["choice"], "chipInInr": int(chip["amountInr"]),
                         "choices": [f"Yes, I'll chip in {interview.fmt_inr(int(chip['amountInr']))}", "No, I'd rather not"]})
-    facts = plan_facts(offer["plan"], names)
-    who = "1 person" if len(changers) == 1 else f"{len(changers)} people"
-    text = (f"{lead}No plan fits everyone's current limits, but one works with a small change from {who}. I've messaged "
-            f"them privately{' and asked the others about sharing the extra cost' if chips else ''}. The plan: "
-            f"{plan_text(facts)} Does this work for everyone?")
-    interview.post(gid, "group", "text", text[:models.CHAT_TEXT_MAX])
+    # the group never hears who was asked privately (no pressure, no blame): only that nothing fits yet. The plan is
+    # shown to the group once everyone asked has said yes (reveal_deal).
+    text = (DEAL_STILL_LOOKING if lead else DEAL_NONE_YET)
+    interview.post(gid, "group", "text", text)
     return {"ok": True, "proposal": proposal, "suggestions": len(changers) + len(chips)}
+
+
+DEAL_NONE_YET = ("Hmm, no plan works for everyone just yet with what you've all told me. Give me a little while, "
+                 "I'm working on it and I'll post here as soon as I've found something.")
+DEAL_STILL_LOOKING = "Still no plan that works for everyone, but I'm not giving up. I'll post here once I've got one."
+
+
+def deal_changers_all_ok(gid: str, offer: dict, proposal: dict) -> bool:
+    stances = {s["SK"].split("#", 1)[1]: s for s in store.query(gid, "STANCE#")}
+    return all(stances.get(m, {}).get("stance") == "OK" and stances[m].get("proposal") == proposal
+               for m in {ch["member"] for ch in deal_changes(offer)})
+
+
+def reveal_deal(gid: str, offer: dict, names: dict) -> None:
+    """Everyone asked privately said yes: show the plan to the group, without saying who changed what."""
+    facts = plan_facts(offer["plan"], names)
+    short = {k: v for k, v in facts.items() if k != "legs"}
+    line = word(gid, "group_line", prompts.GROUP_LINE, {"news": "found a plan that works for everyone", **short},
+                "Good news, I found a plan that gets everyone to Goa together!", GROUP_MAX_WORDS)
+    interview.post(gid, "group", "text",
+                   f"{line}\n\n{plan_text(facts)}\n\nDoes this work for everyone?"[:models.CHAT_TEXT_MAX])
 
 
 def leg_key(leg: dict) -> tuple[str, str]:
@@ -369,7 +391,7 @@ def propose_day(gid: str, planset: dict, ps_id: str, i: int, names: dict, intro:
     head = (f"{intro}\n\n" if intro and i == 0 else "") + lead
     ranking = (f"Best days to arrive, ranked by fog safety and Goa's holiday calendar (our mock calendar): "
                f"{_ladder_text(planset)}. " if i == 0 else "")
-    text = f"{head}{ranking}I suggest arriving {day}: {plan_text(facts)} Does this work for everyone?"
+    text = f"{head}{ranking}How about arriving {day}? {plan_text(facts)}\n\nDoes this work for everyone?"
     interview.post(gid, "group", "text", text[:models.CHAT_TEXT_MAX])
     overnight_heads_up(gid, rung["plan"])
     return {"ok": True, "proposal": proposal}
@@ -609,12 +631,12 @@ def adopt(gid: str, planset: dict, ps_id: str, choice: str, by: str, names: dict
     set_meta(gid, "SET currentProposal = :p", {":p": proposal})
     write_stance(gid, by, "OK", proposal, "accepted the suggestion", store.now())
     plan = plan_for(planset, choice)
-    facts = {"friend": names.get(by, by), "change": phrase, **plan_facts(plan, names)}
+    facts = plan_facts(plan, names)                     # the group isn't told who changed what
     short = {k: v for k, v in facts.items() if k != "legs"}
     line = word(gid, "group_line", prompts.GROUP_LINE, short,
-                f"{names.get(by, by)} agreed to {phrase}, so everyone can arrive within {short['arrivalSpreadHours']} h of "
-                f"each other. Does this work for everyone?", GROUP_MAX_WORDS)
-    interview.post(gid, "group", "text", f"{line}\nThe plan: {plan_text(facts)}"[:models.CHAT_TEXT_MAX])
+                "Good news, I found a plan that works better for everyone!", GROUP_MAX_WORDS)
+    interview.post(gid, "group", "text",
+                   f"{line}\n\n{plan_text(facts)}\n\nDoes this work for everyone?"[:models.CHAT_TEXT_MAX])
     return proposal
 
 
@@ -812,7 +834,6 @@ def answer_deal(gid: str, mid: str, name: str, data: dict, yes: bool, proposal: 
         if yes:
             write_stance(gid, mid, "OK", proposal, "will chip in", at)
             interview.post(gid, me, "text", f"Thanks! I've noted your {interview.fmt_inr(int(chip))} chip-in.")
-            interview.post(gid, "group", "system", f"{name} is on board and will chip in {interview.fmt_inr(int(chip))}.")
             return maybe_finalize(gid, proposal) or {"ok": True, "action": "chip_in"}
         remember_chip_in_declined(gid, mid)                 # later deals won't ask them to chip in again
         interview.post(gid, me, "text", "No problem, you won't be asked to chip in. If the plan itself works for you, "
@@ -827,8 +848,10 @@ def answer_deal(gid: str, mid: str, name: str, data: dict, yes: bool, proposal: 
         if values:
             update_member(gid, member, values)              # the yes becomes their latest preference
         write_stance(gid, mid, "OK", proposal, "accepted the change", at)
-        interview.post(gid, me, "text", "Thanks! I've told the group.")
-        interview.post(gid, "group", "system", f"{name} is okay with the change.")
+        interview.post(gid, me, "text", "Thanks, that really helps! I'll share the plan with the group.")
+        offer = planset["offers"][int(proposal["choice"].split(":")[1])]
+        if deal_changers_all_ok(gid, offer, proposal):
+            reveal_deal(gid, offer, names)
         return maybe_finalize(gid, proposal) or {"ok": True, "action": "deal_accepted"}
     interview.post(gid, me, "text", "No problem. I'll look for another way.")
     i = int(proposal["choice"].split(":")[1])

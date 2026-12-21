@@ -92,6 +92,10 @@ Weather is **live** (Open-Meteo).
 | [Mantine](https://mantine.dev/) (`@mantine/core`, `@mantine/hooks`, `@mantine/notifications`) | MIT |
 | [AWS Amplify JS & UI](https://ui.docs.amplify.aws/) (`aws-amplify`, `@aws-amplify/ui-react`) | Apache-2.0 |
 
+LLM: Amazon Bedrock (Nova Lite) by default. While Bedrock was unavailable on our account, the agents could switch to an
+OpenAI-compatible API (`LlmProvider=openai`, e.g. [Groq](https://groq.com/) running Llama 3.3 70B, Meta Llama 3.3 Community Licence)
+through plain HTTP, with no extra dependency.
+
 Weather data: [Open-Meteo](https://open-meteo.com/).
 Train data: [datameet/railways](https://github.com/datameet/railways) (CC0): real Indian Railways train numbers, stations
 and times to Goa (public snapshot from ~2016-17, so timings may have changed). Running days, fares and seats are

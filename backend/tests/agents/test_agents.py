@@ -279,3 +279,53 @@ def test_make_agent_uses_bedrock_region(monkeypatch):
     monkeypatch.delenv("BEDROCK_REGION")
     llm.make_agent("sys")
     assert "region_name" not in seen
+
+
+def test_openai_provider_ask_and_structured(monkeypatch):
+    """LLM_PROVIDER=openai routes ask/structured through http_chat; structured validates JSON against the model."""
+    import llm
+
+    class Pick:                                   # stand-in for a Pydantic model (pydantic ships with Strands in Lambda)
+        def __init__(self, **kw):
+            self.kw = kw
+
+        def __eq__(self, other):
+            return isinstance(other, Pick) and other.kw == self.kw
+
+        @staticmethod
+        def model_json_schema():
+            return {"type": "object", "properties": {"origin": {"type": "string"}, "budget": {"type": "integer"}}}
+
+        @classmethod
+        def model_validate_json(cls, text):
+            return cls(**json.loads(text))
+
+    calls = []
+
+    def fake_chat(system, prompt, json_mode=False):
+        calls.append((system, json_mode))
+        return ('{"origin": "BLR", "budget": 1000}' if json_mode else " Hello there! "), {"inputTokens": 5, "outputTokens": 3}
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+    monkeypatch.setattr(llm, "http_chat", fake_chat)
+    assert llm.ask("interview", "sys", "hi") == "Hello there!"
+    out = llm.structured("capture", "sys", Pick, "from Bangalore, budget 1000")
+    assert out == Pick(origin="BLR", budget=1000)
+    assert calls[1][1] is True and '"budget"' in calls[1][0]          # JSON mode + schema in the system prompt
+
+
+def test_openai_provider_429_is_retried_once(monkeypatch):
+    import llm
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    n = {"c": 0}
+
+    def flaky(system, prompt, json_mode=False):
+        n["c"] += 1
+        if n["c"] == 1:
+            raise llm.ThrottlingException("rate limited")
+        return "ok", {}
+
+    monkeypatch.setattr(llm, "http_chat", flaky)
+    assert llm.ask("chat", "sys", "x") == "ok" and n["c"] == 2
