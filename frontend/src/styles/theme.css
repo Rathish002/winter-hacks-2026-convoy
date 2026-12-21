@@ -2034,3 +2034,186 @@ h3 {
   border: 2px solid #FFFFFF;
   box-shadow: 0 0 0 1px #1F6FEB;
 }
+
+/* ---------------------------------------------------------------- Waiting room (before travel day) */
+.waiting-room {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.waiting-hero {
+  position: relative;
+  overflow: hidden;
+  text-align: center;
+  color: #FFFFFF;
+  border-radius: 16px;
+  padding: 36px 20px 28px;
+  background: radial-gradient(circle at 20% 15%, rgba(255, 214, 120, 0.35), transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(80, 200, 170, 0.35), transparent 50%),
+    linear-gradient(135deg, var(--color-navy-dark) 0%, var(--color-navy) 60%, #2C8C99 100%);
+  box-shadow: 0 10px 30px rgba(19, 34, 53, 0.25);
+}
+
+.waiting-hero .dock-kicker {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.waiting-title {
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  margin: 6px 0 4px;
+}
+
+.waiting-quip {
+  font-size: 1.05rem;
+  opacity: 0.92;
+  margin: 0 auto 18px;
+  max-width: 560px;
+}
+
+.waiting-float {
+  display: flex;
+  justify-content: center;
+  gap: 22px;
+  font-size: 2.2rem;
+  margin-bottom: 8px;
+}
+
+.waiting-float span {
+  display: inline-block;
+  animation: waiting-bob 3s ease-in-out infinite;
+}
+
+.waiting-float span:nth-child(2) {
+  animation-delay: 0.4s;
+}
+
+.waiting-float span:nth-child(3) {
+  animation-delay: 0.8s;
+}
+
+@keyframes waiting-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-10px) rotate(-6deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting-float span { animation: none; }
+}
+
+.waiting-countdown {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+.waiting-cell {
+  min-width: 84px;
+  padding: 12px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+}
+
+.waiting-cell strong {
+  font-size: 2rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.waiting-cell span {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+}
+
+.waiting-sub {
+  margin: 14px auto 0;
+  font-size: 0.9rem;
+  opacity: 0.85;
+  max-width: 520px;
+}
+
+.crew-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.crew-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crew-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.crew-card.is-me {
+  border-color: var(--color-navy);
+  box-shadow: 0 0 0 1px var(--color-navy) inset;
+}
+
+.crew-avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 1.2rem;
+  color: #FFFFFF;
+  background: linear-gradient(135deg, #F2A93B, #2C8C99);
+}
+
+.crew-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.crew-you {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  background: var(--color-navy);
+  color: #FFFFFF;
+  vertical-align: middle;
+}
+
+.crew-route {
+  font-size: 0.9rem;
+}
+
+.crew-book {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.waiting-error {
+  color: var(--color-red);
+  margin: 0;
+}
+
+.waiting-foot {
+  text-align: center;
+  font-size: 0.85rem;
+}
