@@ -18,6 +18,7 @@ import concessions
 import days
 import engine
 import fog as fog_mod
+import providers
 from converge_common import models, store
 
 OPTIONS_TTL_DAYS = 14
@@ -67,8 +68,7 @@ def load_options(event, _ctx):
         raise ValueError("Need at least 2 submitted members")
     lo, hi = group["arriveFromEpoch"], group["arriveToEpoch"]
     origins = {m["origin"] for m in members.values()}
-    opts = [o for o in store.load_options()
-            if o["origin"] in origins and lo <= o["arrive"] <= hi and o.get("seatsLeft", 1) > 0]
+    opts = providers.options(origins, lo, hi)     # real flights API first, dataset fallback
     put_run_options(gid, run_id, {"options": opts})
     no_options = sorted(p for p, m in members.items() if not engine.feasible_options(m, opts))
     return {**event, "runId": run_id, "memberCount": len(members), "noOptions": no_options}

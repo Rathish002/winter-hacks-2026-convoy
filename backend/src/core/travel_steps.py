@@ -23,6 +23,7 @@ import concessions
 import engine
 import fog as fog_mod
 import auto_moments
+import providers
 from converge_common import models, store
 
 LOCK_EXPIRY_S = 600          # a crashed run frees the group after 10 min
@@ -88,8 +89,7 @@ def prepare_travel(event, _ctx):
 
     lo, hi = group["arriveFromEpoch"], group["arriveToEpoch"]
     origins = {leg["origin"] for leg in plan["legs"].values()}
-    options = [o for o in store.load_options()
-               if o["origin"] in origins and lo <= o["arrive"] <= hi and o.get("seatsLeft", 1) > 0]
+    options = providers.options(origins, lo, hi)
     backups = engine.compute_backups(plan, members, options)
 
     # journeys first, LOCKED_PLAN last: if we crash in between, a retry still sees "not prepared" and redoes it
@@ -595,7 +595,10 @@ def propose(event) -> dict:
         forecast = {k: per[k] for k in ("etaEpoch", "forecastDelayMin", "forecastSdMin", "fogAhead") if k in per}
         forecast.setdefault("fogAhead", [])
         forecast.setdefault("forecastSdMin", est.get("sdMin", 30))
-        options = [o for o in store.load_options() if o["depart"] > now]
+        # real flights from the member's city and the airports along the route first (dataset fallback)
+        starts = {journey["origin"]} | {h["airport"] for h in hubs if h.get("airport")}
+        options = providers.options(starts, now + 1, now + 2 * 86400, by="depart") + \
+            [providers.label(o) for o in store.load_options() if o["depart"] > now and o["origin"] not in starts]
         alts = engine.reroute_options(j, forecast, hubs, options, member, target, now,
                                       hubs_doc.get("taxi") or {}, hubs_doc.get("fogDelayTable") or [])
         alternatives = pick_alternatives(alts)
@@ -720,7 +723,22 @@ def apply(event) -> dict:
         if j.get("status") == "REPLANNED" and j.get("scheduledArrive") == int(alt["arriveEpoch"]):
             return {"applied": True, "kind": kind, "alreadyApplied": True}
         store.put(gid, models.SK.journey(m), _reroute_journey(j, alt, now))
+    if kind != "stay":
+        refresh_after_apply(gid)
     return {"applied": True, "kind": kind}
+
+
+def refresh_after_apply(gid: str) -> None:
+    """Re-run Estimate -> AssessRisk and store the new alert level right after a change is applied, so /live (cards,
+    map, banner) shows the NEW journey at once, not the old train's forecast until the next 15-min run.
+    Nothing is sent from here; the next scheduled run decides alerts as usual. Best effort: never fails the apply."""
+    try:
+        ev = assess_risk(estimate({"groupId": gid}, None), None)
+        prev = store.get(gid, models.SK.ALERT) or {"level": "WATCH", "sentAt": 0}
+        level = engine.alert_level(ev["pMissWorst"], ev.get("minutesUntilFallbackCloses"), prev["level"])
+        store.put(gid, models.SK.ALERT, {"level": level, "sentAt": prev.get("sentAt", 0)})
+    except Exception as exc:                                       # noqa: BLE001
+        print(json.dumps({"msg": "refresh after apply failed", "groupId": gid, "error": repr(exc)[:200]}))
 
 
 def replan(event, _ctx):

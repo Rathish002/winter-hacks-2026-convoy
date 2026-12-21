@@ -127,6 +127,23 @@ function journeyHubs(j: LiveJourney): Hub[] {
   return routeHubsFor(j.origin, j.mode);
 }
 
+/** A journey's start: a home city (cities.json), or, after a reroute, the airport / station it now starts from
+ * (e.g. BDQ = Vadodara airport, BRC = Vadodara Jn), found in hubs.json. */
+function placeFor(code: string): { name: string; pos: [number, number] } | null {
+  const city = (citiesData as Record<string, { name: string; lat: number; lon: number }>)[code];
+  if (city) {
+    return { name: city.name, pos: [city.lat, city.lon] };
+  }
+  for (const route of Object.values(hubsData.routes as Record<string, Hub[]>)) {
+    const hub = route.find((h) => h.airport === code || h.code === code);
+    if (hub) {
+      const name = hub.name.replace(/\s+Jn$/i, "");
+      return { name: hub.airport === code ? `${name} airport` : name, pos: [hub.lat, hub.lon] };
+    }
+  }
+  return null;
+}
+
 function routeHubsFor(origin: string, mode: Mode): Hub[] {
   const key = `${origin}-${mode}`;
   const routes = hubsData.routes as Record<string, Hub[]>;
@@ -172,9 +189,9 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
         continue;
       }
       seen.add(j.origin);
-      const city = citiesData[j.origin];
-      if (city) {
-        list.push({ code: j.origin, name: city.name, pos: [city.lat, city.lon] });
+      const place = placeFor(j.origin);
+      if (place) {
+        list.push({ code: j.origin, ...place });
       }
     }
     return list;
@@ -225,11 +242,11 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
 
           {/* Journeys: route polyline, hub markers coloured by fog, estimated position + uncertainty */}
           {journeys.map((j) => {
-            const origin = citiesData[j.origin];
+            const origin = placeFor(j.origin);
             if (!origin) {
               return null;
             }
-            const originPos: [number, number] = [origin.lat, origin.lon];
+            const originPos = origin.pos;
             const color = riskColor(j.pMiss);
             const hubs = journeyHubs(j);
             const fogByHub = new Map<string, FogPoint>((j.fogAhead ?? []).map((fp) => [fp.hub, fp]));
@@ -302,6 +319,10 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
             const fix = j.lastFix ?? null;
             const fixFresh = fix !== null && nowEpoch - fix.ts <= GPS_FRESH_S;
             const fixPos: [number, number] | null = fix ? [fix.lat, fix.lon] : null;
+            // Rerouted (e.g. stay on the train to Vadodara, then fly): the GPS fix is still on the old leg, so draw
+            // the way from there to the new start, and don't show the fix with the new mode's icon.
+            const toNewStart = j.status === "REPLANNED" && fix !== null && fix.ts < j.depart;
+            const fixIcon = toNewStart ? "📍" : MODE_ICON[j.mode];
 
             const sdMin = j.forecast?.sdMin ?? j.estimate?.sdMin ?? 0;
             const radiusKm = Math.min((sdMin / 60) * SPEED_KMH[j.mode], 400);
@@ -313,6 +334,13 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
                   positions={routePath}
                   pathOptions={{ color, weight: 2, dashArray: "6 6", opacity: 0.65 }}
                 />
+                {toNewStart && fixPos ? (
+                  <Polyline positions={[fixPos, originPos]} pathOptions={{ color, weight: 3, opacity: 0.8 }}>
+                    <Tooltip sticky>
+                      {j.name}: on the way to {origin.name}, then {j.mode} at {formatIstTime(j.depart)} IST
+                    </Tooltip>
+                  </Polyline>
+                ) : null}
                 {hubMarkers}
                 {!fixFresh && radiusKm > 0 ? (
                   <Circle
@@ -348,7 +376,7 @@ export function TripMap({ journeys, nowEpoch }: TripMapProps) {
                     position={fixPos}
                     zIndexOffset={1000}
                     icon={makeDivIcon(
-                      `<span class="map-pin map-pin-gps${fixFresh ? "" : " is-stale"}">${MODE_ICON[j.mode]}</span>`
+                      `<span class="map-pin map-pin-gps${fixFresh ? "" : " is-stale"}">${fixIcon}</span>`
                     )}
                   >
                     <Tooltip direction="top" offset={[0, -14]}>

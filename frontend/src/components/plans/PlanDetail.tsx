@@ -1,4 +1,4 @@
-import type { Mode, Plan } from "@contracts/types";
+import type { Mode, OptionSource, Plan } from "@contracts/types";
 import { formatInr, formatIstDateTime } from "../../utils/format";
 import { PlanTimeline } from "./PlanTimeline";
 
@@ -21,6 +21,17 @@ function fogChip(fogExposure: number): { label: string; className: string } {
     return { label: "Medium", className: "pill pill-amber" };
   }
   return { label: "Low", className: "pill pill-green" };
+}
+
+/** v2.4: where the journey's data comes from (real API, real timetable with estimated fare, or mock). */
+function sourceChip(source: OptionSource | undefined): { label: string; title: string; className: string } {
+  if (source === "api") {
+    return { label: "live fare", title: "Real schedule and fare from the flights API", className: "pill pill-green" };
+  }
+  if (source === "timetable") {
+    return { label: "fare est.", title: "Real train timetable (datameet); fare estimated", className: "pill pill-amber" };
+  }
+  return { label: "MOCK", title: "Sample data: no public API for this journey", className: "pill pill-red" };
 }
 
 export function PlanDetail({ plan, memberNames }: PlanDetailProps) {
@@ -65,7 +76,12 @@ export function PlanDetail({ plan, memberNames }: PlanDetailProps) {
                   <td>
                     {formatIstDateTime(leg.depart)} → {formatIstDateTime(leg.arrive)}
                   </td>
-                  <td>{formatInr(leg.price)}</td>
+                  <td>
+                    {formatInr(leg.price)}{" "}
+                    <span className={sourceChip(leg.source).className} title={sourceChip(leg.source).title}>
+                      {sourceChip(leg.source).label}
+                    </span>
+                  </td>
                   <td>{leg.arrivalPoint}</td>
                   <td>
                     <span className={fog.className}>{fog.label}</span>
