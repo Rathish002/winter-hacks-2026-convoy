@@ -51,6 +51,8 @@ Group status transitions (only these):
   "risk": { "mu": 5.02, "sigma": 0.9, "pCancel": 0.046, "fogExposure": 0.9 } }
 ```
 `risk` = delay model: with probability `pCancel` the journey is cancelled, else delay minutes ~ LogNormal(`mu`, `sigma`).
+v2.4: optional `source`: `"api"` (real schedule and fare from the flights API), `"timetable"` (real train timetable from
+datameet, fare estimated) or `"mock"` (synthetic dataset). Absent = treat as `"mock"`. The UI labels non-API options.
 
 ### Member
 ```json

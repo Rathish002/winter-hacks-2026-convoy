@@ -2,7 +2,7 @@
 Shipped to every Lambda through the CommonLayer. Do not edit without a contracts/* PR."""
 from __future__ import annotations
 
-from typing import Literal, Optional, TypedDict
+from typing import Literal, NotRequired, Optional, TypedDict
 
 CityCode = Literal["DEL", "CCU", "BOM", "BLR", "HYD", "MAA"]
 Mode = Literal["flight", "train", "bus"]
@@ -73,6 +73,7 @@ class Option(TypedDict):
     arrivalPoint: str
     seatsLeft: int
     risk: Risk
+    source: NotRequired[Literal["api", "timetable", "mock"]]   # v2.4: absent = "mock"
 
 
 class Weights(TypedDict):

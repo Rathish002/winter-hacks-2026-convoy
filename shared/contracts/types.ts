@@ -28,10 +28,14 @@ export const MAX_MEMBERS = 12;
 
 export interface Risk { mu: number; sigma: number; pCancel: number; fogExposure: number }
 
+/** v2.4: where an Option comes from: real flights API, real train timetable (datameet), or the mock dataset. */
+export type OptionSource = "api" | "timetable" | "mock";
+
 export interface Option {
   optionId: string; origin: CityCode | string; destination: "GOA"; mode: Mode;   // origin may be a hub airport code (v1.1)
   depart: number; arrive: number; departLocal: string; arriveLocal: string;
   duration: number; price: number; overnight: boolean; arrivalPoint: string; seatsLeft: number; risk: Risk;
+  source?: OptionSource;   // v2.4: absent = "mock"
 }
 
 export interface Weights { cost: number; time: number; comfort: number }

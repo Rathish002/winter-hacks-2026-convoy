@@ -51,6 +51,7 @@ Globals:
         ALERTS_TOPIC_ARN: !Ref AlertsTopic
         STAGE: !Ref StageName
         POWERTOOLS_SERVICE_NAME: converge
+        FLIGHTS_API_KEY_PARAM: !Sub /converge/${StageName}/flights-api-key   # real flights (core/providers.py)
 
 Resources:
   # ---------------------------------------------------------------- Data
@@ -298,9 +299,20 @@ Resources:
     Properties:
       CodeUri: src/core/
       Handler: handlers.load_options
+      Timeout: 120                             # up to 12 flights API calls on a cold cache
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }   # writes RUN#<runId>#OPTIONS
-        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - S3CrudPolicy: { BucketName: !Ref DataBucket }      # data/*.json + cache/flights/ (real flights API answers)
+        - Statement:
+            - Effect: Allow                    # real flights API key, SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/flights-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
 
   WeatherRiskFunction:
     Type: AWS::Serverless::Function
@@ -394,19 +406,39 @@ Resources:
           FOG_MODE: !Ref FogMode
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
-        - S3ReadPolicy: { BucketName: !Ref DataBucket }
         - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }
+        - S3CrudPolicy: { BucketName: !Ref DataBucket }      # data/*.json + cache/flights/ (real flights API answers)
+        - Statement:
+            - Effect: Allow                    # real flights API key, SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/flights-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
 
   PrepareTravelFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/core/
       Handler: handlers.prepare_travel
-      Timeout: 60
+      Timeout: 120
       MemorySize: 1024
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
-        - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - S3CrudPolicy: { BucketName: !Ref DataBucket }      # data/*.json + cache/flights/ (real flights API answers)
+        - Statement:
+            - Effect: Allow                    # real flights API key, SSM SecureString (not in the repo)
+              Action: [ssm:GetParameter]
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/converge/${StageName}/flights-api-key
+            - Effect: Allow
+              Action: [kms:Decrypt]
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
   # <<< CORE & AGENT FUNCTIONS
 
   # ---------------------------------------------------------------- Orchestration
