@@ -366,6 +366,7 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref ConvergeTable }
         - S3ReadPolicy: { BucketName: !Ref DataBucket }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }   # travel-day email (once)
 
   RiskFunction:
     Type: AWS::Serverless::Function
