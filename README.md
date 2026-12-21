@@ -31,7 +31,7 @@ tools/mockdata/                   make_mock_data.py: MOCK timetable/fare/delay d
 tools/seed/seed_data.sh           Uploads the dataset to the stack's S3 bucket (data/options.json)
 tools/simulator/simulate_fog.py   Demo replay of a fog-delayed train
 frontend/                         React app (Amplify Hosting)
-docs/                             PROMPTS.md and other docs
+docs/                             demo runbook and other docs
 ```
 
 ## Quick start
@@ -114,4 +114,18 @@ every stop comes from Open-Meteo / METAR; demo mode uses the hand-made MOCK `hub
 
 ## AI tools used
 
-_TODO: list every AI tool used to build this project (coding assistants, image or video generation, and so on)._
+**Used to build the project**
+
+| Tool | What we used it for |
+|---|---|
+| [Claude Code](https://claude.com/claude-code) (Anthropic, Claude Opus models), in VS Code | Coding assistant for both of us. Scaffolding, AWS/SAM plumbing, API handlers, the React frontend, tests and docs. It ran in a custom "Mentor" output style (`.claude/output-styles/mentor.md`) for Rathish: the core algorithms in `.claude/learning/LEARNING_PLAN.md` were written by us or built in pair mode, and Claude reviewed them. |
+| [Claude](https://claude.ai) (claude.ai chat) | Planning, architecture discussion, and help drafting the write-up. |
+
+We kept a private task-by-task log of what the AI generated and what we wrote (not published in this repo).
+We used no AI image, video or voice generation: the UI uses emoji and CSS, and the map tiles come from OpenStreetMap.
+
+**AI inside the product (runtime, not build tools)**
+
+- Amazon Bedrock (Nova Lite) through Strands Agents: turns chat into preferences, explains plans, writes alerts.
+- Groq-hosted Llama 3.3 70B (OpenAI-compatible API): stand-in while Bedrock was blocked on our account.
+- Every agent has a deterministic fallback. The plan itself is always computed by plain Python (`backend/src/core/engine.py`), never by an LLM.

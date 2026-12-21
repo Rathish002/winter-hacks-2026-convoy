@@ -12,3 +12,7 @@ CLAUDE.local.md
 # datameet download cache for tools/routes/build_routes.py (~100 MB)
 tools/routes/.cache/
 !tools/mockdata/data/routes.json
+
+# Internal working notes: module prompts and the AI usage log (kept locally, not published)
+docs/PROMPTS*.md
+docs/AI_USAGE.md
